@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import astropy.units as u
-from astropy.coordinates import EarthLocation, Galactocentric, SkyCoord
+from astropy.coordinates import EarthLocation, SkyCoord
 from astropy.time import Time
 from scipy.stats import norm
 
@@ -12,6 +12,14 @@ from . import config as C
 LY_PER_KPC = 3261.563777  # light-years per kpc (= light-travel years per kpc)
 KPC_M = 3.0856775814913673e19
 JY = 1e-26
+
+# Solar velocities as explicit constants (U toward GC, V toward l=90, W toward NGP), km/s.
+# Hard-coded so results never depend on an astropy version's defaults (astropy 8 changed the
+# type of Galactocentric.galcen_v_sun and may change its default parameter set).
+V_SUN_LSR_KMS = np.array([11.1, 12.24, 7.25])        # Schoenrich, Binney & Dehnen 2010
+V_SUN_GALCEN_KMS = np.array([12.9, 245.6, 7.78])     # astropy "v4.0" Galactocentric defaults:
+                                                      # Drimmel & Poggio 2018; Reid & Brunthaler 2004;
+                                                      # GRAVITY Collaboration 2018 (R0 = 8.122 kpc)
 
 
 # ---------------------------------------------------------------- frames ----
@@ -27,9 +35,8 @@ def frame_predictions(coord: SkyCoord, obstime: str = C.EVENT_UTC) -> dict[str, 
     vcorr = coord.radial_velocity_correction(kind="barycentric", obstime=Time(obstime, scale="utc"),
                                              location=loc).to(u.km / u.s).value
     out["earth_targeted_topocentric"] = -vcorr
-    out["lsr_schoenrich2010"] = -float(np.dot([11.1, 12.24, 7.25], n_gal))
-    gc = Galactocentric()
-    out["galactic_rest_astropy_v4"] = -float(np.dot(gc.galcen_v_sun.d_xyz.to(u.km / u.s).value, n_gal))
+    out["lsr_schoenrich2010"] = -float(np.dot(V_SUN_LSR_KMS, n_gal))
+    out["galactic_rest_astropy_v4"] = -float(np.dot(V_SUN_GALCEN_KMS, n_gal))
     cmb = SkyCoord(l=264.021 * u.deg, b=48.253 * u.deg, frame="galactic")
     out["cmb_planck2018"] = -float(369.82 * np.dot(np.array(cmb.cartesian.xyz), n_gal))
     return out

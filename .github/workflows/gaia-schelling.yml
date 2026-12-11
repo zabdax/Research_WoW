@@ -41,6 +41,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install $PIP_DEPS
+      - name: Record package versions
+        run: mkdir -p out/gaia_dr4 && python --version > out/gaia_dr4/environment.txt && pip freeze >> out/gaia_dr4/environment.txt
       - name: Unit tests
         run: python -m pytest tests/test_gaia_dr4.py -q -p no:cacheprovider
       - name: Frequency-frame test
