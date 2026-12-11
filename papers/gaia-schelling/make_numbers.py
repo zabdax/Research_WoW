@@ -56,6 +56,29 @@ def macro(name, val):
     return f"\\newcommand{{\\{name}}}{{{val}}}\n"
 
 
+
+def event_label(name: str) -> str:
+    """Display name for a config event key, e.g. 'Tycho_SN1572' -> 'Tycho (SN 1572)'."""
+    import re
+    parts = name.split("_")
+    head = {"CasA": "Cas A"}.get(parts[0], parts[0])
+    head = re.sub(r"^SN(\d+)$", r"SN \1", head)
+    rest = [re.sub(r"^SN(\d+)$", r"SN \1", x) for x in parts[1:]]
+    return f"{head} ({', '.join(rest)})" if rest else head
+
+
+def sexa(ra: str, dec: str) -> str:
+    """'15h02m48s', '-41d57m00s' -> typeset J2000 position."""
+    from astropy.coordinates import Angle
+    import astropy.units as u
+    h, m, sec = Angle(ra).hms
+    sign = "\\textminus " if dec.strip().startswith("-") else "+"
+    d, am, asec = Angle(dec.lstrip("+-")).dms
+    sfmt = lambda x: f"{x:04.1f}" if abs(x - round(x)) > 1e-6 else f"{int(round(x)):02d}"
+    return (f"{int(h):02d}$^{{\\rm h}}$" f"{int(m):02d}$^{{\\rm m}}$" f"{sfmt(sec)}$^{{\\rm s}}$, "
+            f"{sign}{int(d):02d}$^\\circ${int(am):02d}$'${sfmt(asec)}$''$")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--wow-field", required=True)
@@ -210,7 +233,7 @@ def write_tables(wf: Path):
         d = e["dist"]
         dist = (f"{d[1]:.1f}--{d[2]:.1f} (uniform)" if d[0] == "uniform"
                 else f"${d[0]:.2f}^{{+{d[2]:.2f}}}_{{-{d[1]:.2f}}}$")
-        rows.append(f"{e['name'].replace('_', ' ')} & {e['t_earth']:.3f} & {e['t_err']:.2f} & {dist} & {e['ra']} {e['dec']} \\\\")
+        rows.append(f"{event_label(e['name'])} & {e['t_earth']:.3f} & {e['t_err']:.2f} & {dist} & {sexa(e['ra'], e['dec'])} \\\\")
     (tdir / "supernovae.tex").write_text("\n".join(rows) + "\n", encoding="utf-8")
 
     from astropy.table import Table
@@ -227,7 +250,7 @@ def write_tables(wf: Path):
         for i in sel:
             rv = t["radial_velocity"][i]
             rvs = "--" if not np.isfinite(float(rv)) else f"${float(rv):+.1f}\\pm{float(t['radial_velocity_error'][i]):.1f}$"
-            out.append(f"{t['source_id'][i]} & {e['name'].replace('_', ' ')} & {1000 * t['d_med_kpc'][i]:.2f} & "
+            out.append(f"{t['source_id'][i]} & {event_label(e['name'])} & {1000 * t['d_med_kpc'][i]:.2f} & "
                        f"{t['tcross_' + e['name']][i]:.1f} & {pe[i]:.2f} & {mb[i]:.2f} & {rvs} \\\\")
     (tdir / "near_coincidences.tex").write_text("\n".join(out) + ("\n" if out else "% none\n"), encoding="utf-8")
 

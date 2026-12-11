@@ -24,8 +24,8 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
 
 ## Before submission (author items)
 
-- Author list, affiliations, e-mail and ORCID (AASTeX v7 requires an affiliation and an e-mail for every author).
-- The AI-use disclosure in the acknowledgements (tools, versions, dates, tasks), as Cambridge requires.
+- Authors: filled from the paper-rev2 author block (Shaad, Khan; ORCIDs, affiliations, e-mails). Confirm both authors approve this paper.
+- AI-use disclosure: drafted in the acknowledgements; the authors should confirm the wording.
 - Replace the `gaiadr4` placeholder citation with the DR4 summary paper once it has a reference.
 - Mint a Zenodo DOI for the tagged repository release and cite it in the Data availability section.
 - Every reference in `references.bib` was checked against its arXiv or Crossref record on 2026-12-11.

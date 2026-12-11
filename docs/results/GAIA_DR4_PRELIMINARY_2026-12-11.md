@@ -20,7 +20,7 @@ The observed v_helio = -84 ± 1 km/s (Méndez 2025) excludes an HI-line beacon t
 
 | Frame | Exclusion |
 |---|---|
-| Earth-targeted | 69× tolerance |
+| Earth-targeted | 46× tolerance (corrected from 69×; sign fix in commit e891f77, run 48816625049) |
 | LSR | 51× |
 | Galactic rest | 19× |
 | CMB | 168× |

@@ -134,13 +134,15 @@ If the sender emitted exactly at the HI rest frequency in a frame shared by ever
 
 | Convention | Predicted v_helio | Observed − predicted | Tolerance multiples |
 |---|---|---|---|
-| Earth-targeted (pre-corrected to our topocentric frame) | +16.9 km/s | -101 km/s | 69× |
+| Earth-targeted (pre-corrected to our topocentric frame) | -16.9 km/s | -67 km/s | 46× |
 | Local Standard of Rest | -10.3 km/s | -74 km/s | 51× |
 | Galactic rest frame | -56.3 km/s | -28 km/s | 19× |
 | CMB rest frame (Planck dipole) | +159.5 km/s | -244 km/s | 168× |
 | **Sender's own rest frame** | anything | ⇒ host RV must be **-84 ± 1.5 km/s** | only surviving convention |
 
 Cross-check: the code reproduces Méndez's LSR value (-73.7 vs their -74 km/s).
+
+*Correction (2026-12-11, commit e891f77): the Earth-targeted row first had the wrong sign (+16.9 km/s, 69×). The prediction equals the barycentric correction, -16.9 km/s; the conclusion is unchanged.*
 
 **A twist that comes straight from our own provenance work.** Ohio SETI itself tuned its search to the Galactic Standard of Rest, on the assumption that a beacon would sit at the HI line in that frame. Across the three published frequency versions, the offset in the reporting frame is:
 
