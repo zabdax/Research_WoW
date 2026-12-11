@@ -1,0 +1,63 @@
+{
+  "query_date_utc": "2026-12-11T17:51:16+00:00",
+  "match_arcsec": 2.0,
+  "surveys": {
+    "RAVE DR6": {
+      "catalogue": "III/283",
+      "reference": "Steinmetz et al. 2020",
+      "service": "vizier",
+      "n_survey_rows_near": 45,
+      "n_in_query_boxes": 21,
+      "n_with_gaia_rv": 21,
+      "n_without_gaia_rv": 0,
+      "beam_weight_in_boxes": 6.986605501983238,
+      "beam_weight_without_gaia_rv": 0.0
+    },
+    "APOGEE DR17": {
+      "catalogue": "III/286",
+      "reference": "Abdurro'uf et al. 2022",
+      "service": "vizier",
+      "n_survey_rows_near": 2,
+      "n_in_query_boxes": 0,
+      "n_with_gaia_rv": 0,
+      "n_without_gaia_rv": 0,
+      "beam_weight_in_boxes": 0.0,
+      "beam_weight_without_gaia_rv": 0.0
+    },
+    "GALAH DR3": {
+      "catalogue": "J/MNRAS/506/150",
+      "reference": "Buder et al. 2021",
+      "service": "vizier",
+      "n_survey_rows_near": 10,
+      "n_in_query_boxes": 5,
+      "n_with_gaia_rv": 5,
+      "n_without_gaia_rv": 0,
+      "beam_weight_in_boxes": 0.8732587102119359,
+      "beam_weight_without_gaia_rv": 0.0
+    },
+    "Gaia-ESO DR5": {
+      "catalogue": "J/A+A/666/A121",
+      "reference": "Randich et al. 2022",
+      "service": "vizier",
+      "n_survey_rows_near": 0,
+      "n_in_query_boxes": 0,
+      "n_with_gaia_rv": 0,
+      "n_without_gaia_rv": 0,
+      "beam_weight_in_boxes": 0.0,
+      "beam_weight_without_gaia_rv": 0.0
+    },
+    "GALAH DR4": {
+      "catalogue": "galah_dr4.mainstartable",
+      "reference": "Buder et al. 2025",
+      "service": "tap",
+      "n_survey_rows_near": 18,
+      "n_in_query_boxes": 5,
+      "n_with_gaia_rv": 5,
+      "n_without_gaia_rv": 0,
+      "beam_weight_in_boxes": 0.8732587102119359,
+      "beam_weight_without_gaia_rv": 0.0
+    }
+  },
+  "total_in_query_boxes": 31,
+  "total_without_gaia_rv": 0
+}

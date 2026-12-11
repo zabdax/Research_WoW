@@ -132,3 +132,12 @@ The verified constants move every metric by less than 1%; the alternatives only 
   | Variables | 746 | 711 | 0.46 |
 
 - **Paper.** `papers/gaia-schelling/manuscript.pdf` (7 pages) is generated from these artifacts with no hand-typed numbers.
+
+## Sensitivity and coverage (run 48840124268, commit 90b6e06)
+
+- Injection-recovery, 24,000 planted senders (2,000 per event and window), detection threshold = control-field 95th/99th percentile of the largest single-star joint score. Recovered at 5% FAR: 62% (1 yr), 58% (10 yr); at 1% FAR: 46%, 36%. Times Gaia RV completeness at the planted distance: 30% / 27%.
+- Per event (10 yr, 5% FAR): SN 1006 28%, Crab 71%, SN 1181 69%, Tycho 81%, Kepler 21%, Cas A 79%. RV completeness at the shells: 20, 15, 7, 76, 24, 100%.
+- Main loss: median p_rv of a true sender 0.29 (Gaia RV errors exceed the 1.45 km/s tolerance).
+- Ground-based RV surveys (RAVE DR6, APOGEE DR17, GALAH DR3/DR4, Gaia-ESO DR5): 31 entries inside the query boxes, 0 without a Gaia DR4 RV (`papers/gaia-schelling/data/rv_surveys.json`).
+- Beam: no measured two-dimensional Big Ear pattern is published; the model follows Méndez et al. 2025 (Gaussian 8' in RA, +/-20' in Dec).
+

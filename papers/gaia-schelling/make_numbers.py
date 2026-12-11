@@ -83,6 +83,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--wow-field", required=True)
     ap.add_argument("--summary", default=None)
+    ap.add_argument("--rv-surveys", default=str(Path(__file__).parent / "data" / "rv_surveys.json"))
     a = ap.parse_args(argv)
     wf = Path(a.wow_field)
     frame = json.loads((wf / "frame_test.json").read_text())
@@ -219,8 +220,29 @@ def main(argv=None):
     ok = np.isfinite(e) & (mb > 0.5)
     m += [macro("EirpBeamMedian", g(float(np.median(e[ok])), 2)), macro("EirpBeamMin", g(float(np.min(e[ok])), 2)),
           macro("NBeamCore", f"{int(ok.sum()):,}".replace(",", "{,}"))]
+    # ---------------- injection-recovery (summary artifact) and survey RV coverage
+    inj_p = Path(a.summary) / "injection" / "injection.json" if a.summary else None
+    inj = json.loads(inj_p.read_text()) if inj_p and inj_p.exists() else None
+    m.append(macro("InjN", thou(inj["n_injected"]) if inj else PENDING))
+    m.append(macro("InjNPer", thou(inj["n_per_event_window"]) if inj else PENDING))
+    m.append(macro("InjTplDex", f(inj["template_distance_mismatch_median_dex"], 2) if inj else PENDING))
+    for w, wn in ((1, "One"), (10, "Ten")):
+        r = inj["windows"][f"w{w:g}"] if inj else None
+        for q, qn in (("p95", "Five"), ("p99", "One")):
+            rq = r[q] if r else None
+            m += [macro(f"InjThr{wn}{qn}", g(rq["threshold"]) if rq else PENDING),
+                  macro(f"InjEff{wn}{qn}", f(100 * rq["efficiency"], 0) if rq else PENDING),
+                  macro(f"InjEffComp{wn}{qn}", f(100 * rq["efficiency_times_rv_completeness"], 0) if rq else PENDING)]
+        m += [macro(f"InjPrvMed{wn}", f(r["median_p_rv"], 2) if r else PENDING),
+              macro(f"InjPellMed{wn}", f(r["median_p_ell"], 2) if r else PENDING)]
+    rvs_p = Path(a.rv_surveys)
+    rvs = json.loads(rvs_p.read_text()) if rvs_p.exists() else None
+    m += [macro("SurvNInBox", str(rvs["total_in_query_boxes"]) if rvs else PENDING),
+          macro("SurvNNew", str(rvs["total_without_gaia_rv"]) if rvs else PENDING),
+          macro("SurvDate", rvs["query_date_utc"][:10] if rvs else PENDING)]
     (OUT / "numbers.tex").write_text("".join(m), encoding="utf-8")
     write_tables(wf)
+    write_injection_table(inj)
     print("wrote", OUT / "numbers.tex", "with", len(m) - 1, "macros")
 
 
@@ -253,6 +275,21 @@ def write_tables(wf: Path):
             out.append(f"{t['source_id'][i]} & {event_label(e['name'])} & {1000 * t['d_med_kpc'][i]:.2f} & "
                        f"{t['tcross_' + e['name']][i]:.1f} & {pe[i]:.2f} & {mb[i]:.2f} & {rvs} \\\\")
     (tdir / "near_coincidences.tex").write_text("\n".join(out) + ("\n" if out else "% none\n"), encoding="utf-8")
+
+
+def write_injection_table(inj):
+    """Per-event recovery fractions of planted senders (summary/injection/injection.json)."""
+    path = OUT / "tables" / "injection.tex"
+    if not inj:
+        path.write_text("% injection results not available\n", encoding="utf-8")
+        return
+    w1, w10 = inj["windows"]["w1"], inj["windows"]["w10"]
+    rows = []
+    for e in C.EVENTS:
+        a, b, c = w1["p95"]["per_event"][e["name"]], w10["p95"]["per_event"][e["name"]], w10["p99"]["per_event"][e["name"]]
+        rows.append(f"{event_label(e['name'])} & {b['median_d_pc']:.0f} & {100 * b['rv_completeness_median']:.0f} & "
+                    f"{100 * a['efficiency']:.0f} & {100 * b['efficiency']:.0f} & {100 * c['efficiency']:.0f} \\\\")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

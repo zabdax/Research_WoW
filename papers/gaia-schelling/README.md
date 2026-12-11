@@ -17,11 +17,16 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
    ```
    python papers/gaia-schelling/make_numbers.py --wow-field results/gaia_dr4/final/wow-field --summary results/gaia_dr4/final/summary
    ```
-3. Figures (needs the control-run artifacts `controls-*` as well):
+3. Survey cross-match (queries live services; output is committed as `data/rv_surveys.json`):
+   ```
+   python -m research.gaia_dr4.rv_surveys --stars <wow-field dir>/wow/wow_stars.csv --out papers/gaia-schelling/data
+   ```
+   The injection-recovery results are read from `<summary dir>/injection/injection.json`.
+4. Figures (needs the control-run artifacts `controls-*` as well):
    ```
    python papers/gaia-schelling/make_figures.py --wow-field <wow-field dir> --summary <summary dir> --controls <dir with controls-* artifacts>
    ```
-4. Compile:
+5. Compile:
    ```
    cd papers/gaia-schelling && tectonic -X compile manuscript.tex
    ```
@@ -30,6 +35,6 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
 
 - Authors: Shaad and Khan, from the paper-rev2 author block (ORCIDs, affiliations, e-mails). Both authors have confirmed (2026-12-11).
 - AI-use disclosure: drafted in the acknowledgements; the authors should confirm the wording.
-- Replace the `gaiadr4` placeholder citation with the DR4 summary paper once it has a reference.
-- Mint a Zenodo DOI for the tagged repository release and cite it in the Data availability section.
+- Gaia DR4 is cited as Gaia Collaboration, Brown, Vallenari et al. 2026, arXiv:2612.06191 (accepted in A&A); add the journal reference once published.
+- Zenodo: the paper cites the repository's concept DOI 10.5281/zenodo.23301439 (GitHub integration; v1.0.0 and v1.0.1 exist). A new GitHub release mints the version DOI for this paper; cite it once minted. (paper-rev2 cited 10.5281/zenodo.23301789, which belongs to the separate Research_WoW-open repository.)
 - Every reference in `references.bib` was checked against its arXiv or Crossref record on 2026-12-11.
