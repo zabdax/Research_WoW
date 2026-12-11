@@ -28,7 +28,7 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
 
 ## Before submission (author items)
 
-- Authors: filled from the paper-rev2 author block (Shaad, Khan; ORCIDs, affiliations, e-mails). Confirm both authors approve this paper.
+- Authors: Shaad and Khan, from the paper-rev2 author block (ORCIDs, affiliations, e-mails). Both authors have confirmed (2026-12-11).
 - AI-use disclosure: drafted in the acknowledgements; the authors should confirm the wording.
 - Replace the `gaiadr4` placeholder citation with the DR4 summary paper once it has a reference.
 - Mint a Zenodo DOI for the tagged repository release and cite it in the Data availability section.
