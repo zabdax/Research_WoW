@@ -13,6 +13,9 @@ import glob
 import json
 from pathlib import Path
 
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import numpy as np
 
 from . import config as C
@@ -39,9 +42,12 @@ def cmd_frames(a):
 
 
 def cmd_wow_query(a):
-    for horn, c in F.query_centres().items():
-        run_query(F.box_adql(c), Path(a.out) / f"wow_{horn}.csv")
-        print("saved", horn)
+    with ThreadPoolExecutor(max_workers=2) as ex:  # both horns at once
+        futs = {ex.submit(run_query, F.box_adql(c), Path(a.out) / f"wow_{horn}.csv"): horn
+                for horn, c in F.query_centres().items()}
+        for fu in as_completed(futs):
+            fu.result()
+            print("saved", futs[fu])
 
 
 def wow_schemes():
@@ -66,6 +72,30 @@ def cmd_wow_analyse(a):
     print(json.dumps(summ, indent=1)[:3000])
 
 
+def _one_control(f, out: Path, n_mc: int, keep_raw: bool) -> dict:
+    err_s = C.LOCALISATIONS[C.PRIMARY_LOCALISATION]["ra_err_s"]
+    try:
+        with ThreadPoolExecutor(max_workers=2) as ex:  # both horns at once
+            paths = {h: ex.submit(run_query, F.box_adql(f[h]), out / "raw" / f"{f['id']}_{h}.csv")
+                     for h in ("pos", "neg")}
+            tabs = {h: load_box(paths[h].result(), f[h]) for h in ("pos", "neg")}
+        schemes = {"primary_loc": {h: (f[h], "loc", err_s) for h in ("pos", "neg")},
+                   "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")}}
+        t, summ = J.analyse(tabs, schemes, n_mc=n_mc)
+        cand = J.candidates(t)
+        if len(cand):
+            (out / "candidates").mkdir(exist_ok=True)
+            cand.write(str(out / "candidates" / f"{f['id']}.csv"), format="ascii.csv", overwrite=True)
+        rec = {"id": f["id"], "l": f["l"], "b": f["b"], "n_stars": len(t), "summary": summ}
+    except Exception as e:  # record failure, keep going
+        rec = {"id": f["id"], "l": f["l"], "b": f["b"], "error": str(e)[:500]}
+    if not keep_raw:
+        for h in ("pos", "neg"):
+            for ext in (".csv", ".provenance.json"):
+                (out / "raw" / f"{f['id']}_{h}{ext}").unlink(missing_ok=True)
+    return rec
+
+
 def cmd_controls(a):
     ctl = F.control_fields(a.n_fields)
     mine = ctl[a.chunk::a.nchunks]
@@ -75,33 +105,15 @@ def cmd_controls(a):
     done = set()
     if log.exists():
         done = {json.loads(l)["id"] for l in log.read_text().splitlines() if l.strip()}
-    err_s = C.LOCALISATIONS[C.PRIMARY_LOCALISATION]["ra_err_s"]
-    for f in mine:
-        if f["id"] in done:
-            continue
-        try:
-            tabs = {}
-            for h in ("pos", "neg"):
-                p = run_query(F.box_adql(f[h]), out / "raw" / f"{f['id']}_{h}.csv")
-                tabs[h] = load_box(p, f[h])
-            schemes = {"primary_loc": {h: (f[h], "loc", err_s) for h in ("pos", "neg")},
-                       "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")}}
-            t, summ = J.analyse(tabs, schemes, n_mc=a.n_mc)
-            cand = J.candidates(t)
-            if len(cand):
-                (out / "candidates").mkdir(exist_ok=True)
-                cand.write(str(out / "candidates" / f"{f['id']}.csv"), format="ascii.csv", overwrite=True)
-            rec = {"id": f["id"], "l": f["l"], "b": f["b"], "n_stars": len(t), "summary": summ}
-        except Exception as e:  # record failure, keep going
-            rec = {"id": f["id"], "l": f["l"], "b": f["b"], "error": str(e)[:500]}
-        with log.open("a") as fh:
-            fh.write(json.dumps(rec, default=float) + "\n")
-        if not a.keep_raw:
-            for h in ("pos", "neg"):
-                for ext in (".csv", ".provenance.json"):
-                    q = out / "raw" / f"{f['id']}_{h}{ext}"
-                    q.unlink(missing_ok=True)
-        print(f["id"], rec.get("error", "ok"))
+    todo = [f for f in mine if f["id"] not in done]
+    lock = threading.Lock()
+    # several fields in flight per runner: the time is mostly spent waiting on the archive
+    with ThreadPoolExecutor(max_workers=a.workers) as ex:
+        for fu in as_completed([ex.submit(_one_control, f, out, a.n_mc, a.keep_raw) for f in todo]):
+            rec = fu.result()
+            with lock, log.open("a") as fh:
+                fh.write(json.dumps(rec, default=float) + "\n")
+            print(rec["id"], rec.get("error", "ok"), flush=True)
 
 
 def cmd_summarize(a):
@@ -136,11 +148,12 @@ def main(argv=None):
     s = sp.add_parser("frames"); s.add_argument("--out", default="results/gaia_dr4"); s.set_defaults(fn=cmd_frames)
     s = sp.add_parser("wow-query"); s.add_argument("--out", default="results/gaia_dr4/wow"); s.set_defaults(fn=cmd_wow_query)
     s = sp.add_parser("wow-analyse"); s.add_argument("--in", dest="inp", default="results/gaia_dr4/wow")
-    s.add_argument("--out", default="results/gaia_dr4/wow"); s.add_argument("--n-mc", type=int, default=C.N_MC)
+    s.add_argument("--out", default="results/gaia_dr4/wow"); s.add_argument("--n-mc", type=int, default=2048)
     s.set_defaults(fn=cmd_wow_analyse)
     s = sp.add_parser("controls"); s.add_argument("--chunk", type=int, required=True)
     s.add_argument("--nchunks", type=int, required=True); s.add_argument("--n-fields", type=int, default=None)
-    s.add_argument("--n-mc", type=int, default=2000); s.add_argument("--out", default="results/gaia_dr4/controls")
+    s.add_argument("--n-mc", type=int, default=512); s.add_argument("--workers", type=int, default=4)
+    s.add_argument("--out", default="results/gaia_dr4/controls")
     s.add_argument("--keep-raw", action="store_true"); s.set_defaults(fn=cmd_controls)
     s = sp.add_parser("summarize"); s.add_argument("--wow", default="results/gaia_dr4/wow")
     s.add_argument("--controls", nargs="+", default=["results/gaia_dr4/controls"])
