@@ -1,8 +1,7 @@
 """Frozen inputs for the joint hydrogen-line Schelling test of the Wow! signal.
 
-Every number here carries a source label. Values tagged ``verify`` must be checked
-against the primary paper before the manuscript is frozen; they are used now only
-to build and exercise the pipeline.
+Every number here carries a source label. Supernova dates and distances were checked
+against primary papers on 2026-12-11 (status "verified"); see the "ref" fields.
 """
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ from __future__ import annotations
 # research/data/mendez_evidence_vector.yaml)
 # --------------------------------------------------------------------------
 EVENT_UTC = "1977-08-16T03:16:06"     # 22:16:06 EST, frozen v1 fit time
-EVENT_YEAR = 1977.6205                # decimal year of the arrival
+EVENT_YEAR = 1977.6219                # decimal year of the arrival, same convention as EVENTS (days/365.25)
 V_HELIO_OBS = -84.0                   # km/s, Table 4 (DERIVED, reproduction pending)
 V_HELIO_ERR = 1.0                     # km/s
 CHANNEL_KMS = 2.11                    # 10 kHz channel at 1420 MHz
@@ -53,20 +52,62 @@ QUERY_HALF_DEC_ARCMIN = 22.0
 # t_earth: decimal year the event was (or would have been) seen from Earth.
 # Distances: (median, lower_sigma, upper_sigma) kpc, or ("uniform", lo, hi).
 # --------------------------------------------------------------------------
+# Dates (verified 2026-12-11): first sighting as recorded on Earth, from Green & Stephenson 2003
+# (arXiv:astro-ph/0301603). Decimal year = (day of year - 0.5)/365.25. Pre-1582 dates are Julian
+# calendar; the <=10 d Julian/Gregorian offset is absorbed into t_err (>= 0.03 yr), negligible
+# against the 1-yr and 10-yr reaction windows. Cas A was not recorded; its date is the
+# expansion-convergence epoch (an Earth-frame epoch, since all proper motions are measured here).
+# "alt": literature alternatives run as sensitivity cases (research/gaia_dr4 sensitivity command).
 EVENTS = [
-    {"name": "SN1006", "ra": "15h02m48s", "dec": "-41d57m00s", "t_earth": 1006.33, "t_err": 0.05,
-     "dist": (2.18, 0.08, 0.08), "ref": "Winkler, Gupta & Long 2003", "status": "verify"},
-    {"name": "Crab_SN1054", "ra": "05h34m31.9s", "dec": "+22d00m52s", "t_earth": 1054.51, "t_err": 0.01,
-     "dist": (2.0, 0.5, 0.5), "ref": "Trimble 1973; Kaplan et al. 2008", "status": "verify"},
-    {"name": "SN1181_Pa30", "ra": "00h53m11.2s", "dec": "+67d30m02s", "t_earth": 1181.60, "t_err": 0.02,
-     "dist": (2.3, 0.1, 0.1), "ref": "Ritter et al. 2021", "status": "verify"},
-    {"name": "Tycho_SN1572", "ra": "00h25m21s", "dec": "+64d08m00s", "t_earth": 1572.86, "t_err": 0.01,
-     "dist": ("uniform", 2.5, 4.0), "ref": "range in the literature (Hayato 2010; Tian & Leahy 2011)", "status": "verify"},
-    {"name": "Kepler_SN1604", "ra": "17h30m41s", "dec": "-21d29m00s", "t_earth": 1604.77, "t_err": 0.01,
-     "dist": (5.1, 0.7, 0.8), "ref": "Sankrit et al. 2016", "status": "verify"},
+    {"name": "SN1006", "ra": "15h02m48s", "dec": "-41d57m00s", "t_earth": 1006.327, "t_err": 0.03,
+     "dist": (2.17, 0.08, 0.08),
+     "ref": "date: AD 1006 Apr 30 (Arab records; China/Japan May 1), Green & Stephenson 2003; "
+            "distance: Winkler, Gupta & Long 2003, ApJ 585, 324 (Halpha proper motion)",
+     "alt": {"dist": (1.70, 0.10, 0.10), "why": "shorter distances from revised Halpha shock-speed models"},
+     "status": "verified"},
+    {"name": "Crab_SN1054", "ra": "05h34m31.9s", "dec": "+22d00m52s", "t_earth": 1054.505, "t_err": 0.03,
+     "dist": (1.90, 0.18, 0.22),
+     "ref": "date: AD 1054 Jul 4, Green & Stephenson 2003; distance: VLBI parallax of the Crab pulsar, "
+            "Lin et al. 2023, ApJ (arXiv:2306.01617), consistent with Gaia EDR3 2.08 (+0.78/-0.45) kpc",
+     "status": "verified"},
+    {"name": "SN1181_Pa30", "ra": "00h53m11.2s", "dec": "+67d30m02s", "t_earth": 1181.595, "t_err": 0.03,
+     "dist": (2.30, 0.11, 0.12),
+     "ref": "date: AD 1181 Aug 6, Green & Stephenson 2003; distance: Gaia EDR3 (Bailer-Jones et al. 2021) "
+            "for Parker's star, 2297 +122/-114 pc, as used by Ritter et al. 2021",
+     "status": "verified"},
+    {"name": "Tycho_SN1572", "ra": "00h25m21s", "dec": "+64d08m00s", "t_earth": 1572.850, "t_err": 0.03,
+     "dist": ("uniform", 2.5, 4.0),
+     "ref": "date: AD 1572 Nov 6 (Korea; Maurolycus in Europe), Green & Stephenson 2003; distance: "
+            "spread of modern estimates, Kozlova & Blinnikov 2018 (2.8+/-0.4), light echoes 3.2, "
+            "Hayato et al. 2010 (4+/-1); uniform 2.5-4.0 kpc covers them",
+     "status": "verified"},
+    {"name": "Kepler_SN1604", "ra": "17h30m41s", "dec": "-21d29m00s", "t_earth": 1604.773, "t_err": 0.01,
+     "dist": (5.1, 0.7, 0.8),
+     "ref": "date: AD 1604 Oct 9 (Europe and China), Green & Stephenson 2003; distance: Sankrit et al. "
+            "2016, ApJ 817, 36 (HST Balmer proper motions); Ruiz-Lapuente 2017 gives 5.0+/-0.6",
+     "status": "verified"},
     {"name": "CasA", "ra": "23h23m24s", "dec": "+58d48m54s", "t_earth": 1671.3, "t_err": 0.9,
-     "dist": (3.4, 0.1, 0.3), "ref": "Thorstensen et al. 2001 (date); Reed et al. 1995 (distance)", "status": "verify"},
+     "dist": (3.4, 0.1, 0.3),
+     "ref": "date: outer-knot convergence AD 1671.3+/-0.9, Thorstensen, Fesen & van den Bergh 2001, "
+            "AJ 122, 297; distance: 3.4 +0.3/-0.1 kpc, Reed et al. 1995",
+     "alt": {"t_earth": 1680.6, "t_err": 0.5,
+             "why": "AD 1680 if ejecta decelerated (Thorstensen et al. 2001), Flamsteed's possible sighting"},
+     "status": "verified"},
 ]
+def events_variant(variant: str = "primary") -> list[dict]:
+    """EVENTS, or EVENTS with each literature alternative ("alt") substituted."""
+    if variant == "primary":
+        return EVENTS
+    if variant != "alt":
+        raise ValueError(variant)
+    out = []
+    for e in EVENTS:
+        e2 = dict(e)
+        e2.update({k: v for k, v in e.get("alt", {}).items() if k != "why"})
+        out.append(e2)
+    return out
+
+
 # A sender transmits after seeing the event. The signal reaches Earth at
 # t_cross + delay, 0 <= delay <= REACTION_WINDOW_YR.
 REACTION_WINDOWS_YR = (1.0, 10.0)

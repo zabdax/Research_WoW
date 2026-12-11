@@ -121,3 +121,13 @@ def test_exact_matches_monte_carlo():
             d = P.sample_distances(plx, err, n=40000, rng=np.random.default_rng(4))
             pm, _ = P.ellipsoid_match_prob(star, d, ev, w, rng=np.random.default_rng(5))
             assert np.allclose(pe, pm, atol=0.01), (ev["name"], w, pe, pm)
+
+
+def test_event_constants_verified_and_sane():
+    for e in C.EVENTS:
+        assert e["status"] == "verified", e["name"]
+        assert "Green & Stephenson" in e["ref"] or e["name"] == "CasA"
+        assert 1000 < e["t_earth"] < C.EVENT_YEAR
+    alt = {e["name"]: e for e in C.events_variant("alt")}
+    assert alt["SN1006"]["dist"][0] == 1.70 and alt["CasA"]["t_earth"] == 1680.6
+    assert alt["Kepler_SN1604"] == [e for e in C.EVENTS if e["name"] == "Kepler_SN1604"][0]

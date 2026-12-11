@@ -77,3 +77,38 @@ Empirical p = fraction of controls whose value is at least the Wow! value:
 | Méndez tight localisation: ellipsoid timing only (10 yr) | 5.58 | 3.78 | 0.24 |
 
 **Reading:** the Wow! field is statistically ordinary on every metric. The one low value (p ≈ 0.06, Méndez tight localisation) rests on an absolute expectation of 0.0013 matching stars. It is low only because most control strips contain no RV stars at all. With about 16 metrics tested, it is not significant after the look-elsewhere correction, and no individual star passes both tests. **Preliminary verdict: a clean null for the hydrogen-line Schelling beacon hypothesis at Gaia DR4 depth.** This must be confirmed with the Wow! field rerun on GitHub (astropy 8) and with the event constants verified.
+
+---
+
+## Addendum: supernova constants verified against primary sources (11 Dec 2026)
+
+Dates are first sightings as recorded on Earth, from Green & Stephenson 2003 (arXiv:astro-ph/0301603). They are converted with decimal year = (day of year − 0.5)/365.25. Pre-1582 dates are Julian; the offset of at most 10 days sits inside t_err.
+
+| Event | Date (adopted) | Distance (adopted) | Distance source | Change from draft |
+|---|---|---|---|---|
+| SN 1006 | AD 1006 Apr 30 → 1006.327 | 2.17 ± 0.08 kpc | Winkler, Gupta & Long 2003, ApJ 585, 324 | 2.18 → 2.17 |
+| Crab (SN 1054) | AD 1054 Jul 4 → 1054.505 | 1.90 +0.22/−0.18 kpc | VLBI parallax, Lin et al. 2023 (arXiv:2306.01617); Gaia EDR3 2.08 kpc agrees | 2.0 ± 0.5 → 1.90 |
+| SN 1181 / Pa 30 | AD 1181 Aug 6 → 1181.595 | 2.30 +0.12/−0.11 kpc | Gaia EDR3 (Bailer-Jones et al. 2021) for Parker's star, as used by Ritter et al. 2021 | errors refined |
+| Tycho (SN 1572) | AD 1572 Nov 6 → 1572.850 | uniform 2.5–4.0 kpc | spans Kozlova & Blinnikov 2018 (2.8 ± 0.4), light echoes (3.2), Hayato et al. 2010 (4 ± 1) | date Nov 11 → Nov 6 (first sighting) |
+| Kepler (SN 1604) | AD 1604 Oct 9 → 1604.773 | 5.1 +0.8/−0.7 kpc | Sankrit et al. 2016, ApJ 817, 36; Ruiz-Lapuente 2017: 5.0 ± 0.6 | none |
+| Cas A | AD 1671.3 ± 0.9 (knot convergence; no recorded sighting) | 3.4 +0.3/−0.1 kpc | Thorstensen, Fesen & van den Bergh 2001, AJ 122, 297 (date); Reed et al. 1995 (distance) | none |
+
+**Literature alternatives, run as a sensitivity case** (`wow-analyse --events alt`):
+- SN 1006 at 1.70 kpc, from revised Hα shock-speed models.
+- Cas A in AD 1680, assuming ejecta deceleration and Flamsteed's possible sighting.
+
+**Effect on the Wow! field:**
+
+| Metric | Draft constants | Verified | Alternatives |
+|---|---|---|---|
+| Beam: strict joint, 1 yr | 0.00247 | 0.00246 | 0.00123 |
+| Beam: strict joint, 10 yr | 0.0249 | 0.0247 | 0.0128 |
+| Beam: ellipsoid timing only, 10 yr | 29.65 | 29.64 | 29.31 |
+| Méndez tight localisation: strict joint, 10 yr | 0.0131 | 0.0129 | 0.0040 |
+
+The verified constants move every metric by less than 1%; the alternatives only lower the joint numbers. **The null is robust to the supernova inputs.**
+
+**Near coincidences under the verified constants:**
+- **Tycho:** the 92.57 pc K dwarf in the negative horn (source_id 6765794503164577024; crossing 1970.0; P = 0.93 in the 10-yr window) is unchanged under both constant sets. Its RV of +0.2 km/s fails the sender-frame test.
+- **Cas A:** the 79 pc star's coincidence disappears if Cas A dates to 1680.
+- **Kepler:** about 20 stars near 850–900 pc reach P ≈ 0.2–0.36. This is broad smearing from the Kepler distance uncertainty, not sharp matches, and none has an RV near −84 km/s.

@@ -61,6 +61,7 @@ def wow_schemes():
 
 
 def cmd_wow_analyse(a):
+    C.EVENTS[:] = C.events_variant(a.events)  # in place, so every module sees the variant
     qc = F.query_centres()
     tabs = {h: load_box(Path(a.inp) / f"wow_{h}.csv", qc[h]) for h in ("pos", "neg")}
     t, summ = J.analyse(tabs, wow_schemes(), n_mc=a.n_mc)
@@ -149,6 +150,7 @@ def main(argv=None):
     s = sp.add_parser("wow-query"); s.add_argument("--out", default="results/gaia_dr4/wow"); s.set_defaults(fn=cmd_wow_query)
     s = sp.add_parser("wow-analyse"); s.add_argument("--in", dest="inp", default="results/gaia_dr4/wow")
     s.add_argument("--out", default="results/gaia_dr4/wow"); s.add_argument("--n-mc", type=int, default=2048)
+    s.add_argument("--events", choices=["primary", "alt"], default="primary")
     s.set_defaults(fn=cmd_wow_analyse)
     s = sp.add_parser("controls"); s.add_argument("--chunk", type=int, required=True)
     s.add_argument("--nchunks", type=int, required=True); s.add_argument("--n-fields", type=int, default=None)
