@@ -17,7 +17,11 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
    ```
    python papers/gaia-schelling/make_numbers.py --wow-field results/gaia_dr4/final/wow-field --summary results/gaia_dr4/final/summary
    ```
-3. Compile:
+3. Figures (needs the control-run artifacts `controls-*` as well):
+   ```
+   python papers/gaia-schelling/make_figures.py --wow-field <wow-field dir> --summary <summary dir> --controls <dir with controls-* artifacts>
+   ```
+4. Compile:
    ```
    cd papers/gaia-schelling && tectonic -X compile manuscript.tex
    ```
