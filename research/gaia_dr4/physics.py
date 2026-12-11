@@ -78,6 +78,82 @@ def sample_distances(parallax_mas, parallax_err_mas, n: int = C.N_MC, L: float =
     return out
 
 
+class DistancePosterior:
+    """Exact distance CDF per star (no sampling).
+
+    High-S/N parallaxes: F(d) = Phi((plx - 1/d) / sigma), the same model the sampler uses.
+    Lower S/N: EDSD-prior posterior tabulated on _RGRID.
+    """
+
+    def __init__(self, parallax_mas, parallax_err_mas, L: float = C.EDSD_L_KPC,
+                 zp: float = C.PARALLAX_ZERO_POINT_MAS):
+        self.plx = np.atleast_1d(np.asarray(parallax_mas, float)) - zp
+        self.sig = np.maximum(np.atleast_1d(np.asarray(parallax_err_mas, float)), 1e-4)
+        self.hi = (self.plx / self.sig) > HIGH_SNR
+        lo = np.flatnonzero(~self.hi)
+        self.lo_idx = lo
+        if lo.size:
+            r = _RGRID[None, :]
+            logp = 2 * np.log(r) - r / L - 0.5 * ((self.plx[lo, None] - 1.0 / r) / self.sig[lo, None]) ** 2
+            logp -= logp.max(axis=1, keepdims=True)
+            cdf = np.cumsum(np.exp(logp) * np.gradient(_RGRID)[None, :], axis=1)
+            self.cdf = cdf / cdf[:, -1:]
+
+    def cdf_at(self, d_kpc: np.ndarray) -> np.ndarray:
+        """CDF evaluated at d (shape n_star x k)."""
+        d = np.asarray(d_kpc, float)
+        out = np.empty_like(d)
+        h = self.hi
+        if h.any():
+            with np.errstate(divide="ignore"):
+                out[h] = norm.cdf((self.plx[h, None] - 1.0 / np.maximum(d[h], 1e-12)) / self.sig[h, None])
+        for j, i in enumerate(self.lo_idx):
+            out[i] = np.interp(d[i], _RGRID, self.cdf[j], left=0.0, right=1.0)
+        return out
+
+    def median(self) -> np.ndarray:
+        med = np.empty(self.plx.size)
+        med[self.hi] = 1.0 / self.plx[self.hi]
+        for j, i in enumerate(self.lo_idx):
+            med[i] = np.interp(0.5, self.cdf[j], _RGRID)
+        return med
+
+
+def ellipsoid_distance_for_delay(tau_yr, D_kpc, cos_theta):
+    """Inverse of ellipsoid_delay_years: the star distance whose delay equals tau (closed form).
+
+    From d + sqrt(D^2 + d^2 - 2 D d c) = D + tau  =>  d = (s^2 - D^2) / (2 (s - D c)),  s = D + tau.
+    The delay is monotonic in d, so a delay interval maps to a distance interval.
+    """
+    s = D_kpc + np.asarray(tau_yr, float) / LY_PER_KPC
+    return (s ** 2 - D_kpc ** 2) / (2 * (s - D_kpc * cos_theta))
+
+
+def ellipsoid_match_prob_exact(star: SkyCoord, post: DistancePosterior, event: dict, window_yr: float,
+                               t_arrival: float = C.EVENT_YEAR, n_ev: int = 512, rng=None):
+    """Exact-in-distance version of ellipsoid_match_prob.
+
+    For each draw of the event distance and date, the arrival condition 0 <= lag <= window is a
+    delay interval, hence a distance interval [d_lo, d_hi]; P = F(d_hi) - F(d_lo). Only the
+    event's own uncertainties are sampled (n_ev draws, shared by all stars).
+    """
+    rng = np.random.default_rng(C.RNG_SEED + 1) if rng is None else rng
+    ev = SkyCoord(event["ra"], event["dec"])
+    c = np.cos(star.separation(ev).rad)[:, None]
+    D = sample_event_distance(event["dist"], n_ev, rng)[None, :]
+    t_e = event["t_earth"] + event["t_err"] * rng.standard_normal(n_ev)[None, :]
+    tau_hi = t_arrival - t_e                       # delay giving lag = 0
+    tau_lo = np.maximum(tau_hi - window_yr, 0.0)   # delay giving lag = window
+    valid = tau_hi > 0
+    d_hi = ellipsoid_distance_for_delay(np.maximum(tau_hi, 0), D, c)
+    d_lo = ellipsoid_distance_for_delay(tau_lo, D, c)
+    d_hi, d_lo = np.broadcast_arrays(d_hi, d_lo)
+    p = (post.cdf_at(d_hi) - post.cdf_at(d_lo)) * valid
+    d_med = post.median()[:, None]
+    t_cross_med = np.median(t_e) + ellipsoid_delay_years(d_med, np.median(D), c)[:, 0]
+    return np.clip(p.mean(axis=1), 0, 1), t_cross_med
+
+
 def sample_event_distance(dist, n: int, rng) -> np.ndarray:
     if dist[0] == "uniform":
         return rng.uniform(dist[1], dist[2], n)

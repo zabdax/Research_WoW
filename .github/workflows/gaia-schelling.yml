@@ -11,11 +11,14 @@ on:
         description: "Number of control fields"
         default: "1000"
       nchunks:
-        description: "Parallel control chunks"
-        default: "40"
+        description: "Control chunks (one GitHub runner each)"
+        default: "60"
       n_mc:
-        description: "Monte Carlo samples per star (controls)"
-        default: "2000"
+        description: "Draws of supernova distance/date uncertainty (exact in star distance)"
+        default: "512"
+      workers:
+        description: "Fields processed at once inside each runner"
+        default: "2"
       run_controls:
         description: "Run control fields (false = Wow! field only)"
         type: boolean
@@ -64,10 +67,10 @@ jobs:
   controls:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 5          # be polite to the ESA archive
+      max-parallel: 20         # GitHub free-plan limit for public repos; up to ~80 archive jobs in flight
       matrix:
         chunk: ${{ fromJSON(needs.plan.outputs.chunks) }}
     steps:
@@ -80,7 +83,7 @@ jobs:
         run: >
           python -m research.gaia_dr4.run controls --chunk ${{ matrix.chunk }}
           --nchunks ${{ inputs.nchunks }} --n-fields ${{ inputs.n_fields }}
-          --n-mc ${{ inputs.n_mc }} --out out/controls
+          --n-mc ${{ inputs.n_mc }} --workers ${{ inputs.workers }} --out out/controls
       - uses: actions/upload-artifact@v4
         if: always()
         with:

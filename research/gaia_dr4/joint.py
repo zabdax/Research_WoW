@@ -22,7 +22,8 @@ def load_csv(path: Path) -> Table:
     return t
 
 
-def star_probabilities(t: Table, n_mc: int = C.N_MC, seed: int = C.RNG_SEED, chunk: int = 1000) -> dict:
+def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk: int = 1000,
+                       method: str = "exact") -> dict:
     """Per-star match probabilities. Returns dict of arrays aligned with t."""
     n = len(t)
     rng = np.random.default_rng(seed)
@@ -39,14 +40,24 @@ def star_probabilities(t: Table, n_mc: int = C.N_MC, seed: int = C.RNG_SEED, chu
     idx = np.flatnonzero(ok)
     for s in range(0, idx.size, chunk):
         ii = idx[s:s + chunk]
-        d = P.sample_distances(plx[ii], eplx[ii], n=n_mc, rng=rng)
-        d_med[ii] = np.median(d, axis=1)
         sc = SkyCoord(np.asarray(t["ra"])[ii] * u.deg, np.asarray(t["dec"])[ii] * u.deg)
-        for ev in C.EVENTS:
-            for w in C.REACTION_WINDOWS_YR:
-                p, tc = P.ellipsoid_match_prob(sc, d, ev, w, rng=np.random.default_rng(seed + 7))
-                res[f"p_ell_{ev['name']}_w{w:g}"][ii] = p
-            res[f"tcross_{ev['name']}"][ii] = tc
+        if method == "exact":  # closed-form distance interval; only event uncertainties sampled
+            post = P.DistancePosterior(plx[ii], eplx[ii])
+            d_med[ii] = post.median()
+            for ev in C.EVENTS:
+                for w in C.REACTION_WINDOWS_YR:
+                    p, tc = P.ellipsoid_match_prob_exact(sc, post, ev, w, n_ev=n_mc,
+                                                         rng=np.random.default_rng(seed + 7))
+                    res[f"p_ell_{ev['name']}_w{w:g}"][ii] = p
+                res[f"tcross_{ev['name']}"][ii] = tc
+        else:  # brute-force Monte Carlo, kept as an independent cross-check
+            d = P.sample_distances(plx[ii], eplx[ii], n=n_mc, rng=rng)
+            d_med[ii] = np.median(d, axis=1)
+            for ev in C.EVENTS:
+                for w in C.REACTION_WINDOWS_YR:
+                    p, tc = P.ellipsoid_match_prob(sc, d, ev, w, rng=np.random.default_rng(seed + 7))
+                    res[f"p_ell_{ev['name']}_w{w:g}"][ii] = p
+                res[f"tcross_{ev['name']}"][ii] = tc
     res["d_med_kpc"] = d_med
     for w in C.REACTION_WINDOWS_YR:
         ps = np.vstack([np.nan_to_num(res[f"p_ell_{e['name']}_w{w:g}"]) for e in C.EVENTS])
@@ -78,7 +89,7 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
 
 
 def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str, tuple[SkyCoord, str, float]]],
-            n_mc: int = C.N_MC) -> tuple[Table, dict]:
+            n_mc: int = 512, method: str = "exact") -> tuple[Table, dict]:
     """horn_tables: {'pos': Table, 'neg': Table}.
     centres_by_scheme: {scheme: {horn: (centre, kind, ra_err_s)}}.
     Returns merged star table (with probabilities and weights) and summary."""
@@ -90,7 +101,7 @@ def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str
     from astropy.table import vstack
     t = vstack(merged, metadata_conflicts="silent")
     # a star can fall in both query boxes only if boxes overlap (they do not); keep unique ids anyway
-    probs = star_probabilities(t, n_mc=n_mc)
+    probs = star_probabilities(t, n_mc=n_mc, method=method)
     for k, v in probs.items():
         t[k] = v
     weights = {}

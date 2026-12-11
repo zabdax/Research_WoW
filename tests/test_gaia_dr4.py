@@ -100,3 +100,24 @@ def test_analyse_end_to_end_synthetic():
     assert s["E_joint_barycentre_corrected_w10"] > 0.3
     best = int(np.argmax(np.nan_to_num(t["p_rv_barycentre_corrected"]) * np.nan_to_num(t["p_ell_any_w10"])))
     assert t["source_id"][best] == 1
+
+
+def test_closed_form_distance_inverts_delay():
+    d = np.array([0.05, 0.3, 1.2]); D = 2.5; c = np.cos(np.radians([20.0, 95.0, 170.0]))
+    tau = P.ellipsoid_delay_years(d, D, c)
+    assert np.allclose(P.ellipsoid_distance_for_delay(tau, D, c), d, rtol=1e-10)
+
+
+def test_exact_matches_monte_carlo():
+    """The closed-form method and the brute-force Monte Carlo must agree (independent check)."""
+    c = F.horn_centres("mendez2025")["neg"]
+    star = SkyCoord([c.ra.deg] * 4 * u.deg, [c.dec.deg] * 4 * u.deg)
+    plx = np.array([1 / 0.0926, 1 / 0.0926, 1 / 0.56, 0.8])     # near Tycho shell / SN1006 shell / poor
+    err = np.array([0.004, 0.06, 0.02, 0.6])
+    for ev in C.EVENTS:
+        for w in (1.0, 10.0):
+            post = P.DistancePosterior(plx, err)
+            pe, _ = P.ellipsoid_match_prob_exact(star, post, ev, w, n_ev=4096, rng=np.random.default_rng(3))
+            d = P.sample_distances(plx, err, n=40000, rng=np.random.default_rng(4))
+            pm, _ = P.ellipsoid_match_prob(star, d, ev, w, rng=np.random.default_rng(5))
+            assert np.allclose(pe, pm, atol=0.01), (ev["name"], w, pe, pm)
