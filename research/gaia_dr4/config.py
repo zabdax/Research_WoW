@@ -11,20 +11,40 @@ from __future__ import annotations
 # --------------------------------------------------------------------------
 EVENT_UTC = "1977-08-16T03:16:06"     # 22:16:06 EST, frozen v1 fit time
 EVENT_YEAR = 1977.6219                # decimal year of the arrival, same convention as EVENTS (days/365.25)
-V_HELIO_OBS = -84.0                   # km/s, Table 4 (DERIVED, reproduction pending)
-V_HELIO_ERR = 1.0                     # km/s
-CHANNEL_KMS = 2.11                    # 10 kHz channel at 1420 MHz
+C_KMS = 299792.458
+HI_REST_MHZ = 1420.4056               # OFREQ in the Ohio-SETI record; Méndez et al. 2025 Sec. 7
+CHANNEL_HZ = 1.0e4                    # Ohio SETI channel spacing (Méndez et al. 2025 Sec. 7)
+CHANNEL_KMS = C_KMS * CHANNEL_HZ / (HI_REST_MHZ * 1e6)   # = 2.11 km/s, derived
 FLUX_SCENARIOS_JY = {"mendez2025_lower_bound": 256.0, "phl2026_outreach": 300.0}
-BANDWIDTH_HZ = 1.0e4                  # instrumental channel, not a physical width
+BANDWIDTH_HZ = CHANNEL_HZ             # instrumental channel, not a physical width
 
-# Sender-frame tolerances on the host star's heliocentric RV (km/s).
+# Heliocentric velocity of the Wow! channel. Both scenarios are computed from the printed 2nd LO by
+# research/gaia_dr4/lo_frame.wow_velocity (reproduction of Méndez et al. 2025 Sec. 7):
+#  - "mendez2025": zero point 120.1 MHz (Méndez's hardware-corrected value before 1977 Dec 13);
+#    reproduces their Table 4 value of -84 +/- 1 km/s (we get -84.42).
+#  - "software_zero_point": 120.0 MHz, the software setting Méndez report for the same period and the
+#    value our fit to the printed LO drift recovers (lo_frame.fit_all); applies if the 0.1 MHz
+#    hardware step does not. Sensitivity case only.
+VELOCITY_SCENARIOS = {"mendez2025": -84.0, "software_zero_point": -105.52}
+PRIMARY_VELOCITY = "mendez2025"
+V_HELIO_OBS = VELOCITY_SCENARIOS[PRIMARY_VELOCITY]
+V_HELIO_ERR = 1.0                     # km/s, Méndez et al. 2025 Table 4
+
+# Sender-frame tolerances on the host star's heliocentric RV (km/s). Scenario choices:
+#  barycentre_corrected: the measurement tolerance itself (velocity error and half a channel).
+#  planet_orbit_uncorrected: sender on an Earth-like orbit that does not remove its orbital
+#  motion; Earth's mean orbital speed (29.78 km/s, IAU) bounds the uncorrected term.
 RV_TOLERANCES = {
-    "barycentre_corrected": (V_HELIO_ERR**2 + (CHANNEL_KMS / 2) ** 2) ** 0.5,  # ~1.5
-    "planet_orbit_uncorrected": 30.0,
+    "barycentre_corrected": (V_HELIO_ERR**2 + (CHANNEL_KMS / 2) ** 2) ** 0.5,  # 1.45
+    "planet_orbit_uncorrected": 29.78,
 }
 
-# Big Ear site (approximate; Delaware, Ohio)
-BIG_EAR = {"lat_deg": 40.0703, "lon_deg": -83.0397, "height_m": 280.0}
+# Big Ear site: OBS_COORD in the Ohio-SETI record (lon, lat). Height is not recorded; the Earth
+# rotation term depends on it at the < 1 m/s level, so sea level is used.
+BIG_EAR = {"lat_deg": 40.2567, "lon_deg": -83.0336, "height_m": 0.0}
+
+# ANALYSIS PARAMETERS (choices, not measurements). Each is reported as a stated scenario:
+# reaction windows, query box sizes, control-field ranges and EDSD length scale below.
 
 # --------------------------------------------------------------------------
 # Localisation versions (J2000). RA errors are the stated statistical errors.
@@ -110,13 +130,13 @@ def events_variant(variant: str = "primary") -> list[dict]:
 
 # A sender transmits after seeing the event. The signal reaches Earth at
 # t_cross + delay, 0 <= delay <= REACTION_WINDOW_YR.
-REACTION_WINDOWS_YR = (1.0, 10.0)
+REACTION_WINDOWS_YR = (1.0, 10.0)      # analysis choice: sender reaction time after seeing the event, reported per window
 PRIMARY_REACTION_WINDOW_YR = 1.0
 
 # --------------------------------------------------------------------------
 # Distances from parallax: EDSD prior (Bailer-Jones 2015) with length scale L.
 # --------------------------------------------------------------------------
-EDSD_L_KPC = 1.35
+EDSD_L_KPC = 1.35                       # Bailer-Jones 2015 / Astraatmadja & Bailer-Jones 2016 EDSD prior scale (analysis choice)
 PARALLAX_ZERO_POINT_MAS = 0.0          # sensitivity knob; DR4 zero point not yet adopted
 N_MC = 4000
 RNG_SEED = 19770815

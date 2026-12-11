@@ -47,10 +47,14 @@ jobs:
         run: python -m pytest tests/test_gaia_dr4.py -q -p no:cacheprovider
       - name: Frequency-frame test
         run: python -m research.gaia_dr4.run frames --out out/gaia_dr4
-      - name: Query Gaia DR4 (both horns, async TAP)
+      - name: Download Gaia DR4 exoplanet candidate table
+        run: python -m research.gaia_dr4.run exo-table --out out/gaia_dr4/exoplanet_candidates.csv
+      - name: Query Gaia DR4 and anomaly layers (both horns, async TAP)
         run: python -m research.gaia_dr4.run wow-query --out out/gaia_dr4/wow
       - name: Analyse Wow! field
-        run: python -m research.gaia_dr4.run wow-analyse --in out/gaia_dr4/wow --out out/gaia_dr4/wow
+        run: python -m research.gaia_dr4.run wow-analyse --in out/gaia_dr4/wow --out out/gaia_dr4/wow --exo out/gaia_dr4/exoplanet_candidates.csv
+      - name: Sensitivity - literature alternatives for supernova constants
+        run: python -m research.gaia_dr4.run wow-analyse --in out/gaia_dr4/wow --out out/gaia_dr4/wow_alt_events --events alt --exo out/gaia_dr4/exoplanet_candidates.csv
       - uses: actions/upload-artifact@v4
         with:
           name: wow-field
@@ -81,11 +85,14 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install $PIP_DEPS
+      - name: Download Gaia DR4 exoplanet candidate table
+        run: python -m research.gaia_dr4.run exo-table --out exo/exoplanet_candidates.csv
       - name: Control fields (chunk ${{ matrix.chunk }})
         run: >
           python -m research.gaia_dr4.run controls --chunk ${{ matrix.chunk }}
           --nchunks ${{ inputs.nchunks }} --n-fields ${{ inputs.n_fields }}
           --n-mc ${{ inputs.n_mc }} --workers ${{ inputs.workers }} --out out/controls
+          --exo exo/exoplanet_candidates.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:

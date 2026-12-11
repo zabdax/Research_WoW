@@ -22,13 +22,20 @@ def load_csv(path: Path) -> Table:
     return t
 
 
+def _vsuffix(scenario: str) -> str:
+    return "" if scenario == C.PRIMARY_VELOCITY else "__" + scenario
+
+
 def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk: int = 1000,
                        method: str = "exact") -> dict:
     """Per-star match probabilities. Returns dict of arrays aligned with t."""
     n = len(t)
     rng = np.random.default_rng(seed)
-    res = {"p_rv_" + k: P.rv_match_prob(t["radial_velocity"], t["radial_velocity_error"], tol)
-           for k, tol in C.RV_TOLERANCES.items()}
+    res = {}
+    for k, tol in C.RV_TOLERANCES.items():  # primary velocity keeps the plain key names
+        for vs, vt in C.VELOCITY_SCENARIOS.items():
+            res["p_rv_" + k + _vsuffix(vs)] = P.rv_match_prob(t["radial_velocity"], t["radial_velocity_error"],
+                                                              tol, v_target=vt)
     plx = np.asarray(t["parallax"], float)
     eplx = np.asarray(t["parallax_error"], float)
     ok = np.isfinite(plx) & np.isfinite(eplx)
@@ -78,11 +85,15 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
             pe = np.nan_to_num(probs[f"p_ell_any_w{w:g}"])
             s[f"E_ell_w{w:g}"] = float((m * pe).sum())
             for k in C.RV_TOLERANCES:
-                pr = np.nan_to_num(probs["p_rv_" + k])
-                s[f"E_joint_{k}_w{w:g}"] = float((m * pr * pe).sum())
-                s[f"max_joint_{k}_w{w:g}"] = float((m * pr * pe).max()) if len(m) else 0.0
+                for vs in C.VELOCITY_SCENARIOS:
+                    sx = _vsuffix(vs)
+                    pr = np.nan_to_num(probs["p_rv_" + k + sx])
+                    s[f"E_joint_{k}_w{w:g}{sx}"] = float((m * pr * pe).sum())
+                    s[f"max_joint_{k}_w{w:g}{sx}"] = float((m * pr * pe).max()) if len(m) else 0.0
         for k in C.RV_TOLERANCES:
-            s[f"E_rv_{k}"] = float((m * np.nan_to_num(probs["p_rv_" + k])).sum())
+            for vs in C.VELOCITY_SCENARIOS:
+                sx = _vsuffix(vs)
+                s[f"E_rv_{k}{sx}"] = float((m * np.nan_to_num(probs["p_rv_" + k + sx])).sum())
         s["primary_window"] = w_primary
         out[scheme] = s
     return out

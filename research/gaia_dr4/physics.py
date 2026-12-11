@@ -195,8 +195,9 @@ def ellipsoid_match_prob(star: SkyCoord, d_samples: np.ndarray, event: dict, win
 
 
 # ------------------------------------------------------------------ RV ------
-def rv_match_prob(rv, rv_err, tol: float, v_target: float = C.V_HELIO_OBS) -> np.ndarray:
+def rv_match_prob(rv, rv_err, tol: float, v_target: float | None = None) -> np.ndarray:
     """P(|RV_true - v_target| <= tol) for Gaussian RV errors; NaN where no RV."""
+    v_target = C.V_HELIO_OBS if v_target is None else v_target
     rv = np.asarray(rv, float)
     s = np.maximum(np.asarray(rv_err, float), 0.5)
     p = norm.cdf((v_target + tol - rv) / s) - norm.cdf((v_target - tol - rv) / s)

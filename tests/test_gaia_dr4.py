@@ -131,3 +131,49 @@ def test_event_constants_verified_and_sane():
     alt = {e["name"]: e for e in C.events_variant("alt")}
     assert alt["SN1006"]["dist"][0] == 1.70 and alt["CasA"]["t_earth"] == 1680.6
     assert alt["Kepler_SN1604"] == [e for e in C.EVENTS if e["name"] == "Kepler_SN1604"][0]
+
+
+def test_printout_lo_requires_galactic_tracking():
+    """The printed 2nd-LO drift is reproduced only by Galactic-standard-of-rest tracking."""
+    from research.gaia_dr4 import lo_frame as LF
+    fit = LF.fit_all()["frames"]
+    assert fit["GSR_IAU1964_250"]["rms_resid_khz"] < 0.6            # at the 1 kHz print quantisation
+    for lsr in ("barycentric_only", "LSR_standard_20kms", "LSR_Schoenrich2010"):
+        assert fit[lsr]["rms_resid_khz"] > 5.0
+    assert abs(fit["GSR_IAU1964_250"]["fitted_f2LOc_mhz"] - 120.0) < 0.02   # software zero point
+
+
+def test_wow_velocity_reproduces_mendez_table4():
+    from research.gaia_dr4 import lo_frame as LF
+    r = LF.wow_velocity(120.1)
+    assert r["f_sky_mhz"] == pytest.approx(1420.726, abs=0.001)   # Méndez 2025 Sec. 7
+    assert r["v_helio_kms"] == pytest.approx(-84.0, abs=1.0)       # Méndez 2025 Table 4
+    alt = LF.wow_velocity(120.0)["v_helio_kms"]
+    assert alt == pytest.approx(C.VELOCITY_SCENARIOS["software_zero_point"], abs=0.05)
+
+
+def test_hephaistos_preselection_criteria():
+    from research.gaia_dr4 import anomalies as A
+    base = {"parallax": 5.0, "w3mpro_error": 0.1, "w4mpro_error": 0.2, "ext_flag": 0, "ruwe": 1.0,
+            "classprob_dsc_combmod_star": 0.99}
+    rows = [dict(base),
+            dict(base, parallax=3.0),              # beyond 300 pc
+            dict(base, w4mpro_error=0.4),          # W4 SNR = 2.7 < 3.5
+            dict(base, ext_flag=1),                # extended
+            dict(base, ruwe=1.5),                  # astrometric binary
+            dict(base, classprob_dsc_combmod_star=0.5)]
+    tab = Table(rows=[[r[k] for k in base] for r in rows], names=list(base))
+    assert A.hephaistos_preselect(tab).tolist() == [True, False, False, False, False, False]
+
+
+def test_anomaly_tables_deduplicated(tmp_path):
+    from research.gaia_dr4.run import load_anomaly_tables, NSS_TABLES
+    hdr = "source_id,solution_type,ra,dec\n"
+    paths = {}
+    for k in (*NSS_TABLES, "ir"):
+        for h in ("pos", "neg"):
+            p = tmp_path / f"{k}_{h}.csv"
+            p.write_text(hdr + "42,Orbital,291.3,-26.95\n")
+            paths[f"{k}_{h}"] = p
+    nss, ir = load_anomaly_tables(paths)
+    assert all(len(v) == 1 for v in nss.values()) and len(ir) == 1
