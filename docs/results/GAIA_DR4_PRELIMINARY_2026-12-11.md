@@ -58,3 +58,22 @@ Notes:
 2. Verify event distances and dates against primary papers; replace `verify` tags.
 3. Reconstruct the 1977 Ohio SETI 2nd-LO frame (Dixon & Cole 1977) to close `new_conflict_11`.
 4. Add the anomaly layers: IR excess (2MASS/WISE), DR4 exoplanet table join, non-single-star solutions.
+
+---
+
+## Addendum: Wow! field vs 1,000 control fields (GitHub run 48732308914)
+
+All 1,000 control fields completed with 0 errors (median 33,718 stars per field, against 38,399 in the Wow! field). The Wow! field job in that run failed on an astropy 8 API change before querying (fixed: solar velocities are now explicit constants). The comparison below therefore uses the local Wow! summary, which comes from the same code path for these metrics.
+
+Empirical p = fraction of controls whose value is at least the Wow! value:
+
+| Metric | Wow! | Control median | p |
+|---|---|---|---|
+| Beam: strict joint (±1.5 km/s, 1 yr) | 0.0025 | 0.0007 | 0.24 |
+| Beam: relaxed joint (±30 km/s, 10 yr) | 0.47 | 0.44 | 0.46 |
+| Beam: ellipsoid timing only (10 yr) | 29.7 | 22.3 | 0.26 |
+| Beam: RV only (±1.5 km/s) | 2.63 | 2.92 | 0.58 |
+| Méndez tight localisation: strict joint (1 yr) | 0.0013 | 0.00001 | 0.06 |
+| Méndez tight localisation: ellipsoid timing only (10 yr) | 5.58 | 3.78 | 0.24 |
+
+**Reading:** the Wow! field is statistically ordinary on every metric. The one low value (p ≈ 0.06, Méndez tight localisation) rests on an absolute expectation of 0.0013 matching stars. It is low only because most control strips contain no RV stars at all. With about 16 metrics tested, it is not significant after the look-elsewhere correction, and no individual star passes both tests. **Preliminary verdict: a clean null for the hydrogen-line Schelling beacon hypothesis at Gaia DR4 depth.** This must be confirmed with the Wow! field rerun on GitHub (astropy 8) and with the event constants verified.
