@@ -107,7 +107,7 @@ def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str
     merged = []
     for horn, t in horn_tables.items():
         t = t.copy()
-        t["horn"] = horn
+        t["horn"] = np.full(len(t), horn)  # also valid for an empty horn table
         merged.append(t)
     from astropy.table import vstack
     t = vstack(merged, metadata_conflicts="silent")

@@ -177,3 +177,14 @@ def test_anomaly_tables_deduplicated(tmp_path):
             paths[f"{k}_{h}"] = p
     nss, ir = load_anomaly_tables(paths)
     assert all(len(v) == 1 for v in nss.values()) and len(ir) == 1
+
+
+def test_earth_targeted_frame_matches_velocity_convention():
+    # A beacon arriving at the rest frequency at Big Ear has v_topo = 0, so its heliocentric
+    # velocity is the barycentric correction used to turn the printout into v_helio.
+    from research.gaia_dr4 import lo_frame as LO
+    c = F.horn_centres("mendez2025")["pos"]
+    pred = P.frame_predictions(c)["earth_targeted_topocentric"]
+    w = LO.wow_velocity(120.1)
+    assert pred == pytest.approx(w["v_helio_kms"] - w["v_topo_kms"], abs=0.05)
+    assert pred < 0  # in mid-August Earth's orbital motion carries it away from this direction

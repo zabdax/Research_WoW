@@ -34,7 +34,9 @@ def frame_predictions(coord: SkyCoord, obstime: str = C.EVENT_UTC) -> dict[str, 
                         height=C.BIG_EAR["height_m"] * u.m)
     vcorr = coord.radial_velocity_correction(kind="barycentric", obstime=Time(obstime, scale="utc"),
                                              location=loc).to(u.km / u.s).value
-    out["earth_targeted_topocentric"] = -vcorr
+    # A beacon pre-corrected to arrive at the rest frequency at Big Ear has v_topo = 0, and
+    # v_helio = v_topo + vcorr (the same convention as lo_frame.wow_velocity), so v_pred = +vcorr.
+    out["earth_targeted_topocentric"] = vcorr
     out["lsr_schoenrich2010"] = -float(np.dot(V_SUN_LSR_KMS, n_gal))
     out["galactic_rest_astropy_v4"] = -float(np.dot(V_SUN_GALCEN_KMS, n_gal))
     cmb = SkyCoord(l=264.021 * u.deg, b=48.253 * u.deg, frame="galactic")

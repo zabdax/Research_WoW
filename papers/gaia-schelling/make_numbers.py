@@ -138,6 +138,8 @@ def main(argv=None):
     for key, nm in metric.items():
         for sch, st in (("beam", "Beam"), ("mendez2025_loc", "Loc")):
             for suf, ts in (("", ""), ("__software_zero_point", "Soft")):
+                if ts and nm.startswith("EEll"):
+                    continue  # ellipsoid timing does not depend on the signal velocity
                 r = ctl["metrics"].get(f"{sch}:{key}{suf}") if ctl else None
                 m += [macro(f"{nm}{st}{ts}CtlMed", g(r["control_median"]) if r else PENDING),
                       macro(f"{nm}{st}{ts}CtlNinetyFive", g(r["control_p95"]) if r else PENDING),
