@@ -112,3 +112,23 @@ The verified constants move every metric by less than 1%; the alternatives only 
 - **Tycho:** the 92.57 pc K dwarf in the negative horn (source_id 6765794503164577024; crossing 1970.0; P = 0.93 in the 10-yr window) is unchanged under both constant sets. Its RV of +0.2 km/s fails the sender-frame test.
 - **Cas A:** the 79 pc star's coincidence disappears if Cas A dates to 1680.
 - **Kepler:** about 20 stars near 850–900 pc reach P ≈ 0.2–0.36. This is broad smearing from the Kepler distance uncertainty, not sharp matches, and none has an RV near −84 km/s.
+
+---
+
+## Final results (GitHub runs 48752411007 for the controls, 48763333431 for the Wow! field and the summary; commit 8d773b6)
+
+- **1977 frame.** The printed 2nd-LO drift (110 kHz/h) is reproduced only by Galactic-standard-of-rest tracking. The fits give rms 0.50 kHz for the IAU 1964 rotation, and a free fit of 265 km/s (258–272) reaches the 1 kHz print quantisation. Barycentric and LSR tracking leave 6.5–7.1 kHz. The fitted software zero point is ≈ 120.0 MHz, matching Méndez et al.'s stated pre-1977-Dec-13 setting. Their 120.1 MHz hardware zero point reproduces −84.4 km/s from the printout; the bare 120.0 MHz gives −105.5 km/s, which is carried as a sensitivity case. This closes `new_conflict_11`: the repository's "LSR" label is wrong.
+- **Frame test.** Every shared frame is excluded by at least 19× the tolerance, across all localisations and both velocities.
+- **Controls.** 1,000 of 1,000 fields completed, all with anomaly layers, 0 errors.
+- **Comparison.** The Wow! field is ordinary on all 48 joint, timing and velocity statistics; the smallest p is 0.06. Anomaly layers:
+
+  | Layer | Wow! | Control median | p |
+  |---|---|---|---|
+  | Exoplanet candidates | 0 | 0 | 1.00 |
+  | Hephaistos pre-selection | 0 | 0.30 | 1.00 |
+  | NSS orbits | 32.8 | 33.8 | 0.55 |
+  | NSS accelerations | 15.4 | 22.7 | 0.93 |
+  | RUWE > 1.4 | 158 | 145 | 0.39 |
+  | Variables | 746 | 711 | 0.46 |
+
+- **Paper.** `papers/gaia-schelling/manuscript.pdf` (7 pages) is generated from these artifacts with no hand-typed numbers.

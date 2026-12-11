@@ -48,6 +48,10 @@ def g(x, sig=2):
     return s
 
 
+def thou(x):
+    return f"{round(x):,}".replace(",", "{,}")
+
+
 def macro(name, val):
     return f"\\newcommand{{\\{name}}}{{{val}}}\n"
 
@@ -116,8 +120,8 @@ def main(argv=None):
     # ---------------- Wow! field census and joint test
     sb, sl = wow["summary"]["beam"], wow["summary"]["mendez2025_loc"]
     m += [macro("NStars", f"{wow['n_stars']:,}".replace(",", "{,}")),
-          macro("NEffBeam", f(sb["n_eff"], 0)), macro("NEffBeamRv", f(sb["n_eff_with_rv"], 0)),
-          macro("NEffLoc", f(sl["n_eff"], 0)), macro("NEffLocRv", f(sl["n_eff_with_rv"], 0))]
+          macro("NEffBeam", thou(sb["n_eff"])), macro("NEffBeamRv", thou(sb["n_eff_with_rv"])),
+          macro("NEffLoc", thou(sl["n_eff"])), macro("NEffLocRv", thou(sl["n_eff_with_rv"]))]
     metric = {"E_rv_barycentre_corrected": "ERv", "E_joint_barycentre_corrected_w1": "EJointOne",
               "E_joint_barycentre_corrected_w10": "EJointTen", "E_joint_planet_orbit_uncorrected_w10": "EJointOrbit",
               "E_ell_w1": "EEllOne", "E_ell_w10": "EEllTen", "max_joint_barycentre_corrected_w10": "MaxJointTen"}
