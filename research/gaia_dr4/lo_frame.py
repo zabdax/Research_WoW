@@ -28,8 +28,29 @@ C_KMS = 299792.458
 SAV = "research/sources/mendez_arecibo/repositories/Ohio-SETI/oseti_19770815_220410.sav"
 
 
+SAV_URL = ("https://raw.githubusercontent.com/planetaryhablab/Ohio-SETI/"
+           "28624a1eaf955ced940db347684cee61c8e4fd61/oseti_19770815_220410.sav")
+SAV_SHA256 = "122cca196f7bf89a056fe7f9ed0bf7292ee89edb4c8e0c551d0cc4295bcd4bed"
+
+
+def ensure_sav(path: str = SAV) -> str:
+    """Use the local copy, or fetch the file from the pinned upstream commit; verify SHA-256."""
+    import hashlib
+    import urllib.request
+    from pathlib import Path
+    p = Path(path)
+    if not p.exists():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(SAV_URL, timeout=120) as r:
+            p.write_bytes(r.read())
+    digest = hashlib.sha256(p.read_bytes()).hexdigest()
+    if digest != SAV_SHA256:
+        raise RuntimeError(f"Ohio-SETI record checksum mismatch: {digest}")
+    return str(p)
+
+
 def load():
-    s = readsav(SAV)["oseti"][0]
+    s = readsav(ensure_sav())["oseti"][0]
     names = s.dtype.names
     get = lambda k: s[names.index(k)] if k in names else s[k]
     lon, lat = (float(x) for x in get("OBS_COORD"))

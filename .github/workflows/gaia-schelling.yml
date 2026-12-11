@@ -23,9 +23,13 @@ on:
         description: "Run control fields (false = Wow! field only)"
         type: boolean
         default: true
+      controls_run_id:
+        description: "Reuse control-field artifacts from this earlier run id (set run_controls to false)"
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 env:
   PYTHONPATH: ${{ github.workspace }}
@@ -113,6 +117,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dl
+      - name: Reuse control fields from an earlier run
+        if: ${{ inputs.controls_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: controls-*
+          path: dl/reused
+          run-id: ${{ inputs.controls_run_id }}
+          github-token: ${{ github.token }}
       - name: Wow! field versus control fields
         run: python -m research.gaia_dr4.run summarize --wow dl/wow-field/wow --controls dl --out dl/summary
       - uses: actions/upload-artifact@v4
