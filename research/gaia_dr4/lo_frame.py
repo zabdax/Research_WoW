@@ -25,7 +25,10 @@ from astropy.time import Time
 from scipy.io import readsav
 
 C_KMS = 299792.458
-SAV = "research/sources/mendez_arecibo/repositories/Ohio-SETI/oseti_19770815_220410.sav"
+from pathlib import Path as _Path
+
+# anchored to the repository root, so the file is found (or fetched once) from any working directory
+SAV = str(_Path(__file__).resolve().parents[2] / "research/sources/mendez_arecibo/repositories/Ohio-SETI/oseti_19770815_220410.sav")
 
 
 SAV_URL = ("https://raw.githubusercontent.com/planetaryhablab/Ohio-SETI/"
