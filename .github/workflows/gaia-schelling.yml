@@ -1,0 +1,110 @@
+name: gaia-schelling
+
+# Joint hydrogen-line Schelling test of the Wow! signal against Gaia DR4.
+# Runs entirely on GitHub runners; nothing heavy happens on a laptop.
+# Start it from the Actions tab ("Run workflow").
+
+on:
+  workflow_dispatch:
+    inputs:
+      n_fields:
+        description: "Number of control fields"
+        default: "1000"
+      nchunks:
+        description: "Parallel control chunks"
+        default: "40"
+      n_mc:
+        description: "Monte Carlo samples per star (controls)"
+        default: "2000"
+      run_controls:
+        description: "Run control fields (false = Wow! field only)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}
+  PIP_DEPS: "numpy>=1.26 scipy>=1.11 astropy>=6 PyYAML>=6 pytest>=8"
+
+jobs:
+  wow-field:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install $PIP_DEPS
+      - name: Unit tests
+        run: python -m pytest tests/test_gaia_dr4.py -q -p no:cacheprovider
+      - name: Frequency-frame test
+        run: python -m research.gaia_dr4.run frames --out out/gaia_dr4
+      - name: Query Gaia DR4 (both horns, async TAP)
+        run: python -m research.gaia_dr4.run wow-query --out out/gaia_dr4/wow
+      - name: Analyse Wow! field
+        run: python -m research.gaia_dr4.run wow-analyse --in out/gaia_dr4/wow --out out/gaia_dr4/wow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wow-field
+          path: out/gaia_dr4
+          retention-days: 90
+
+  plan:
+    if: ${{ inputs.run_controls }}
+    runs-on: ubuntu-latest
+    outputs:
+      chunks: ${{ steps.m.outputs.chunks }}
+    steps:
+      - id: m
+        run: python -c "import json;print('chunks='+json.dumps(list(range(int('${{ inputs.nchunks }}')))))" >> "$GITHUB_OUTPUT"
+
+  controls:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 5          # be polite to the ESA archive
+      matrix:
+        chunk: ${{ fromJSON(needs.plan.outputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install $PIP_DEPS
+      - name: Control fields (chunk ${{ matrix.chunk }})
+        run: >
+          python -m research.gaia_dr4.run controls --chunk ${{ matrix.chunk }}
+          --nchunks ${{ inputs.nchunks }} --n-fields ${{ inputs.n_fields }}
+          --n-mc ${{ inputs.n_mc }} --out out/controls
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: controls-${{ matrix.chunk }}
+          path: out/controls
+          retention-days: 90
+
+  summarize:
+    needs: [wow-field, controls]
+    if: ${{ always() && needs.wow-field.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install $PIP_DEPS
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Wow! field versus control fields
+        run: python -m research.gaia_dr4.run summarize --wow dl/wow-field/wow --controls dl --out dl/summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: summary
+          path: dl/summary
+          retention-days: 90
