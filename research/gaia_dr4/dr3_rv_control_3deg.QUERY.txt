@@ -1,0 +1,1 @@
+query: SELECT radial_velocity, radial_velocity_error, parallax, phot_g_mean_mag FROM gaiadr3.gaia_source WHERE radial_velocity IS NOT NULL AND CONTAINS(POINT(ra,dec), CIRCLE(291.6,-26.95,3.0)); ESA Gaia archive async, retrieved 2026-12-11
