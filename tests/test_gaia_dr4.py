@@ -188,3 +188,21 @@ def test_earth_targeted_frame_matches_velocity_convention():
     w = LO.wow_velocity(120.1)
     assert pred == pytest.approx(w["v_helio_kms"] - w["v_topo_kms"], abs=0.05)
     assert pred < 0  # in mid-August Earth's orbital motion carries it away from this direction
+
+
+def test_injected_senders_sit_on_their_ellipsoid_at_the_signal_velocity():
+    from research.gaia_dr4 import injection as I
+    rng = np.random.default_rng(1)
+    n = 40
+    stars = Table({"ra": np.full(n, 291.26), "dec": np.full(n, -26.95), "m_beam": np.linspace(0.1, 1, n),
+                   "d_med_kpc": np.geomspace(0.05, 5, n), "parallax_error": np.full(n, 0.02),
+                   "radial_velocity": np.zeros(n), "radial_velocity_error": np.full(n, 1.0)})
+    inj = I.plant(stars, 3, rng)
+    assert len(inj) == 3 * len(C.EVENTS) * len(C.REACTION_WINDOWS_YR)
+    arrive = (np.asarray(inj["t_e_true"]) + np.asarray(inj["lag_yr"])
+              + P.ellipsoid_delay_years(np.asarray(inj["d_true_kpc"]), np.asarray(inj["D_true_kpc"]),
+                                        np.asarray(inj["cos_theta"])))
+    assert np.allclose(arrive, C.EVENT_YEAR, atol=1e-6)
+    assert np.all(np.asarray(inj["lag_yr"]) <= np.asarray(inj["window"]))
+    v = np.asarray(inj["radial_velocity"])
+    assert abs(np.mean(v) - C.VELOCITY_SCENARIOS[C.PRIMARY_VELOCITY]) < 1.0

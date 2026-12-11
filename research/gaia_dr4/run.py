@@ -234,6 +234,15 @@ def cmd_summarize(a):
             print(f"{k:55s} wow={v['wow']:.3g} ctl_med={v['control_median']:.3g} p={v['p_value_ge']:.3f}")
 
 
+def cmd_inject(a):
+    from . import injection as I
+    res = I.run(a.stars, a.controls, a.out, n_per=a.n_per, n_mc=a.n_mc)
+    for w, r in res["windows"].items():
+        for q in ("p95", "p99"):
+            print(f"{w} {q}: efficiency {r[q]['efficiency']:.3f} {r[q]['ci95']}  "
+                  f"x RV completeness {r[q]['efficiency_times_rv_completeness']:.3f}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="wow-schelling")
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -256,6 +265,11 @@ def main(argv=None):
     s = sp.add_parser("summarize"); s.add_argument("--wow", default="results/gaia_dr4/wow")
     s.add_argument("--controls", nargs="+", default=["results/gaia_dr4/controls"])
     s.add_argument("--out", default="results/gaia_dr4"); s.set_defaults(fn=cmd_summarize)
+    s = sp.add_parser("inject"); s.add_argument("--stars", default="results/gaia_dr4/wow/wow_stars.csv")
+    s.add_argument("--controls", default="results/gaia_dr4/controls")
+    s.add_argument("--out", default="results/gaia_dr4/injection")
+    s.add_argument("--n-per", type=int, default=500); s.add_argument("--n-mc", type=int, default=512)
+    s.set_defaults(fn=cmd_inject)
     a = ap.parse_args(argv)
     a.fn(a)
 

@@ -26,6 +26,9 @@ on:
       controls_run_id:
         description: "Reuse control-field artifacts from this earlier run id (set run_controls to false)"
         default: ""
+      inject_n_per:
+        description: "Injection-recovery: planted senders per (event, window); 0 skips"
+        default: "2000"
 
 permissions:
   contents: read
@@ -127,6 +130,11 @@ jobs:
           github-token: ${{ github.token }}
       - name: Wow! field versus control fields
         run: python -m research.gaia_dr4.run summarize --wow dl/wow-field/wow --controls dl --out dl/summary
+      - name: Injection-recovery
+        if: ${{ inputs.inject_n_per != '0' }}
+        run: |
+          python -m research.gaia_dr4.run inject --stars dl/wow-field/wow/wow_stars.csv --controls dl \
+            --out dl/summary/injection --n-per ${{ inputs.inject_n_per || '2000' }} --n-mc ${{ inputs.n_mc || '512' }}
       - uses: actions/upload-artifact@v4
         with:
           name: summary
