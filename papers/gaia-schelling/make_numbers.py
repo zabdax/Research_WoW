@@ -116,6 +116,9 @@ def main(argv=None):
           macro("TolOrbit", f(C.RV_TOLERANCES["planet_orbit_uncorrected"], 2)),
           macro("RvFloor", f(C.RV_ERROR_FLOOR_KMS, 1)),
           macro("PlxCmShift", f(C.PARALLAX_COMMON_SHIFT_MAS, 2)),
+          macro("InflLoF", f(C.PARALLAX_INFLATION_FACTORS[0], 2)),
+          macro("InflMidF", f(C.PARALLAX_INFLATION_FACTORS[1], 2)),
+          macro("InflHiF", f(C.PARALLAX_INFLATION_FACTORS[2], 2)),
           macro("LOPeak", f(wv["120.1"]["f2LO_printed_mhz"], 3))]
     names = {"earth_targeted_topocentric": "Earth", "lsr_schoenrich2010": "Lsr",
              "galactic_rest_astropy_v4": "Gal", "cmb_planck2018": "Cmb"}
