@@ -11,8 +11,13 @@ COLUMNS = ("source_id, ra, dec, l, b, parallax, parallax_error, parallax_over_er
            "ruwe, phot_g_mean_mag, bp_rp, radial_velocity, radial_velocity_error, rv_nb_transits, "
            "distance_gspphot, teff, logg, mh, ag, phot_variable_flag, classprob_dsc_combmod_star, "
            "tentative_parallax_bias, radial_velocity_origin, has_systemic_rv, rv_renormalised_gof")
-# from gaiadr4.all_source_rvs (left join): the constancy test used for RV-variable stars, and
-# the explicit systemic velocity (used wherever has_systemic_rv; see joint.effective_rv)
+# from gaiadr4.all_source_rvs: the constancy test used for RV-variable stars, and the explicit
+# systemic velocity (used wherever has_systemic_rv; see joint.effective_rv). These are fetched
+# in a SECOND, separate query restricted to the source_ids that need them (fields.rvs_by_ids_adql):
+# joining all_source_rvs inside the big spatial query made TAP jobs abort in crowded fields
+# (92 of 1000 control fields in run 48966157694; failures cluster at low Galactic longitude).
+# The two-step query returns identical values: all_source_rvs has at most one row per source_id
+# (verified against the archive for the Wow! field RV sample; merge_rvs asserts uniqueness).
 RVS_COLUMNS = ("rv_chisq_pvalue", "radial_velocity_sys", "radial_velocity_sys_error")
 
 
@@ -39,10 +44,43 @@ def box_adql(centre: SkyCoord, table: str = "gaiadr4.gaia_source",
     aborted under load; CIRCLE uses the index. The box cut is applied locally (in_box).
     """
     r = float(np.hypot(half_ra_arcmin, half_dec_arcmin)) / 60 * 1.01
-    cols = ", ".join("g." + c.strip() for c in COLUMNS.split(",")) + ", " + ", ".join("r." + c for c in RVS_COLUMNS)
-    return (f"SELECT {cols} FROM {table} AS g LEFT JOIN gaiadr4.all_source_rvs AS r "
-            f"ON g.source_id = r.source_id WHERE 1=CONTAINS(POINT('ICRS', g.ra, g.dec), "
+    cols = ", ".join("g." + c.strip() for c in COLUMNS.split(","))
+    return (f"SELECT {cols} FROM {table} AS g WHERE 1=CONTAINS(POINT('ICRS', g.ra, g.dec), "
             f"CIRCLE('ICRS', {centre.ra.deg:.6f}, {centre.dec.deg:.6f}, {r:.6f}))")
+
+
+def rvs_by_ids_adql(source_ids) -> str:
+    """Second-step query: all_source_rvs rows for exactly these source_ids (indexed lookup)."""
+    ids = ",".join(str(int(x)) for x in source_ids)
+    cols = ", ".join(RVS_COLUMNS)
+    return f"SELECT source_id, {cols} FROM gaiadr4.all_source_rvs WHERE source_id IN ({ids})"
+
+
+def merge_rvs(stars, rvs) -> object:
+    """Attach all_source_rvs columns to a gaia_source table by source_id (left join, in memory).
+
+    Asserts the rvs side has unique source_id (one row per source), so the merge can never
+    duplicate a Gaia source. Sources without an rvs row get NaN in the added columns.
+    """
+    from astropy.table import Table
+    import numpy as np
+    out = stars.copy()
+    ridx = {}
+    for i, sid in enumerate(np.asarray(rvs["source_id"]).astype(np.int64)):
+        if int(sid) in ridx:
+            raise ValueError(f"duplicate source_id {sid} in all_source_rvs result")
+        ridx[int(sid)] = i
+    sids = np.asarray(out["source_id"]).astype(np.int64)
+    for c in RVS_COLUMNS:
+        vals = np.full(len(out), np.nan)
+        if c in rvs.colnames:
+            src = np.asarray(rvs[c], float)
+            for j, sid in enumerate(sids):
+                k = ridx.get(int(sid))
+                if k is not None:
+                    vals[j] = src[k]
+        out[c] = vals
+    return out
 
 
 def in_box(ra_deg, dec_deg, centre: SkyCoord, half_ra_arcmin: float = C.QUERY_HALF_RA_ARCMIN,

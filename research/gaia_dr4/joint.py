@@ -61,8 +61,8 @@ def rv_classes(t: Table) -> np.ndarray:
     """0 = no RV; 1 = single-star RV; 2 = systemic RV from a binary orbit (DR4 has_systemic_rv);
     3 = RV-variable without a systemic solution (Katz et al. 2023 criterion): probable unresolved
     binary whose catalogue RV need not be the centre-of-mass velocity."""
-    rv = effective_rv(t)[0]
-    cls = np.where(np.isfinite(rv), 1, 0)
+    _rv, _rve = effective_rv(t)
+    cls = np.where(np.isfinite(_rv) & np.isfinite(_rve), 1, 0)  # usable RV: velocity + uncertainty
     cls[(cls == 1) & _has_systemic(t)] = 2
     pv, gof, ntr = _col(t, "rv_chisq_pvalue"), _col(t, "rv_renormalised_gof"), _col(t, "rv_nb_transits")
     var = ((pv <= C.RV_VARIABLE["chisq_pvalue_max"]) & (gof > C.RV_VARIABLE["gof_min"])
@@ -124,6 +124,9 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
             for s_ in (C.PARALLAX_COMMON_SHIFT_MAS, -C.PARALLAX_COMMON_SHIFT_MAS):
                 res[f"p_ell_any_w{w:g}__{_cm_tag(s_)}"] = np.full(n, np.nan)
             res[f"p_ell_any_w{w:g}__altev"] = np.full(n, np.nan)
+            for tag in ("plx_infl_lo", "plx_infl_mid", "plx_infl_hi",
+                        "plx_horn_p", "plx_horn_m", "plx_grad_ra", "plx_grad_dec"):
+                res[f"p_ell_any_w{w:g}__{tag}"] = np.full(n, np.nan)
     d_med = np.full(n, np.nan)
     for ev in C.EVENTS:
         for w in C.REACTION_WINDOWS_YR:
@@ -172,6 +175,37 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
                 post2 = P.DistancePosterior(pj, ej, zp=0.0)
                 for w in C.REACTION_WINDOWS_YR:
                     res[f"p_ell_any_w{w:g}__altev"][jj] = _union(post2, C.events_variant("alt"), w)
+                # multiplicative parallaxError inflation (DR4 Sect. 7.4 range 1.05-1.3)
+                for tag, f_ in zip(("plx_infl_lo", "plx_infl_mid", "plx_infl_hi"),
+                                   C.PARALLAX_INFLATION_FACTORS):
+                    post2 = P.DistancePosterior(pj, ej * f_, zp=0.0)
+                    for w in C.REACTION_WINDOWS_YR:
+                        res[f"p_ell_any_w{w:g}__{tag}"][jj] = _union(post2, C.EVENTS, w)
+                # spatially varying residual parallax systematics (labelled sensitivities):
+                # horn-differential steps and linear RA/Dec ramps reaching +/-edge at the
+                # field extremes (normalised by this field's own spans, wrap-safe).
+                A = C.PARALLAX_GRADIENT_EDGE_MAS
+                ra_j = np.asarray(t["ra"])[jj].astype(float)
+                dec_j = np.asarray(t["dec"])[jj].astype(float)
+                ra_all = np.asarray(t["ra"])[idx].astype(float)
+                dec_all = np.asarray(t["dec"])[idx].astype(float)
+                ra_ref = ra_all[0] if ra_all.size else 0.0
+                ra_un = ra_ref + ((ra_all - ra_ref + 180) % 360 - 180)
+                ra_mid, ra_half = 0.5 * (ra_un.min() + ra_un.max()), max(0.5 * (ra_un.max() - ra_un.min()), 1e-9)
+                dec_mid, dec_half = 0.5 * (dec_all.min() + dec_all.max()), max(0.5 * (dec_all.max() - dec_all.min()), 1e-9)
+                ra_off = ((ra_j - ra_mid + 180) % 360 - 180) / ra_half
+                dec_off = (dec_j - dec_mid) / dec_half
+                horn_pos = np.asarray(t["horn"])[jj] == "pos" if "horn" in t.colnames else np.ones(jj.size, bool)
+                shifts = {
+                    "plx_horn_p": np.where(horn_pos, A, -A),
+                    "plx_horn_m": np.where(horn_pos, -A, A),
+                    "plx_grad_ra": A * np.clip(ra_off, -1, 1),
+                    "plx_grad_dec": A * np.clip(dec_off, -1, 1),
+                }
+                for tag, sh in shifts.items():
+                    post2 = P.DistancePosterior(pj + sh, ej, zp=0.0)
+                    for w in C.REACTION_WINDOWS_YR:
+                        res[f"p_ell_any_w{w:g}__{tag}"][jj] = _union(post2, C.EVENTS, w)
         else:  # brute-force Monte Carlo, kept as an independent cross-check
             d = P.sample_distances(plx[ii], eplx[ii], n=n_mc, rng=rng)
             d_med[ii] = np.median(d, axis=1)
@@ -196,7 +230,8 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
 def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict:
     """Expected numbers of matching stars, per membership scheme. Horns are already merged."""
     w_primary = f"w{C.PRIMARY_REACTION_WINDOW_YR:g}"
-    has_rv = np.isfinite(np.asarray(t["radial_velocity"], float))
+    _erv, _erve = effective_rv(t)  # usable RV = finite effective velocity AND uncertainty
+    has_rv = np.isfinite(_erv) & np.isfinite(_erve)
     out = {}
     for scheme, m in weights.items():
         s = {"n_eff": float(m.sum()), "n_eff_with_rv": float(m[has_rv].sum())}
@@ -263,6 +298,9 @@ def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str
         merged.append(t)
     from astropy.table import vstack
     t = vstack(merged, metadata_conflicts="silent")
+    _sids = np.asarray(t["source_id"]).astype(np.int64)
+    if len(np.unique(_sids)) != len(_sids):
+        raise ValueError("duplicate source_id after merging horn tables")
     # a star can fall in both query boxes only if boxes overlap (they do not); keep unique ids anyway
     probs = star_probabilities(t, n_mc=n_mc, method=method, variants=variants,
                                variant_rv_only=variant_rv_only)

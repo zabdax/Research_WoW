@@ -111,7 +111,8 @@ def main(argv=None):
           macro("VelHelioErr", f(C.V_HELIO_ERR, 0)),
           macro("VelHelioSoftAdopted", f(C.VELOCITY_SCENARIOS["software_zero_point"], 1)),
           macro("ChanKms", f(C.CHANNEL_KMS, 2)),
-          macro("TolBary", f(C.RV_TOLERANCES["barycentre_corrected"], 2)),
+          macro("TolBary", f(C.FRAME_TOLERANCE_KMS, 2)),
+          macro("RvChanHalf", f(C.RV_TOLERANCES["barycentre_corrected"], 2)),
           macro("TolOrbit", f(C.RV_TOLERANCES["planet_orbit_uncorrected"], 2)),
           macro("RvFloor", f(C.RV_ERROR_FLOOR_KMS, 1)),
           macro("PlxCmShift", f(C.PARALLAX_COMMON_SHIFT_MAS, 2)),
@@ -337,6 +338,9 @@ def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
             pr = float(np.nan_to_num(stars["p_rv_barycentre_corrected" + VSUF[k]][j]))
             tiny = lambda x: r"$<10^{-6}$" if 0 <= x < 1e-6 else g(x, 2)
             m += [macro(f"CasStarPrv{tag or 'Mendez'}", tiny(pr)), macro(f"CasStarJoint{tag or 'Mendez'}", tiny(mbj * pr * pe))]
+            if k == "kraus1994":
+                pr_nf = float(np.nan_to_num(stars["p_rv_nofloor_barycentre_corrected" + VSUF[k]][j]))
+                m.append(macro("CasStarPrvKrausNofloor", tiny(pr_nf)))
     # Wow!-field sensitivity variants: union vs independent product, parallax treatments, RV classes, beam shape
     for w, wn in ((1, "One"), (10, "Ten")):
         for tag, nm in (("indep", "Indep"), ("plx_none", "PlxNone"), ("plx_dr4_bias_syst", "PlxSyst")):
@@ -356,7 +360,11 @@ def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
     for tag, nm, with_value in (("plx_none", "PlxNone", False), ("plx_dr4_bias_syst", "PlxSyst", False),
                                 ("indep", "Indep", False), ("altev", "AltEvVar", True),
                                 ("plx_cm_p20", "CmPlus", True), ("plx_cm_m20", "CmMinus", True),
-                                ("nofloor", "Nofloor", True)):
+                                ("nofloor", "Nofloor", True),
+                                ("plx_infl_lo", "InflLo", True), ("plx_infl_mid", "InflMid", True),
+                                ("plx_infl_hi", "InflHi", True),
+                                ("plx_horn_p", "HornPlus", True), ("plx_horn_m", "HornMinus", True),
+                                ("plx_grad_ra", "GradRa", True), ("plx_grad_dec", "GradDec", True)):
         kk = f"E_joint_barycentre_corrected_w1__{tag}"
         r = ctl["metrics"].get(f"beam:{kk}") if ctl else None
         if with_value:  # value macros for the pre-existing tags were emitted in the loop above
@@ -477,7 +485,9 @@ def check_consistency(wow, stars, inj):
             v = v[np.isfinite(v)]
             assert np.all((v >= -1e-12) & (v <= 1 + 1e-12)), c
     mb = np.asarray(stars["m_beam"], float)
-    has = np.isfinite(np.asarray(stars["radial_velocity"], float))
+    from research.gaia_dr4 import joint as _J2
+    _rv, _rve = _J2.effective_rv(stars)
+    has = np.isfinite(_rv) & np.isfinite(_rve)
     sb = wow["summary"]["beam"]
     assert abs(mb.sum() - sb["n_eff"]) < 1e-6 * max(1, sb["n_eff"])          # weighted counts
     assert abs(mb[has].sum() - sb["n_eff_with_rv"]) < 1e-6 * max(1, sb["n_eff"])

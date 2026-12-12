@@ -80,8 +80,8 @@ def threshold_checks(vals: dict, scores: dict, rng: np.random.Generator, n_boot:
 
 
 def _templates(stars: Table) -> Table:
-    rv, _ = J.effective_rv(stars)  # systemic velocity where DR4 publishes one
-    keep = (np.isfinite(rv) & np.isfinite(np.asarray(stars["radial_velocity_error"], float))
+    rv, rve = J.effective_rv(stars)  # systemic velocity where DR4 publishes one
+    keep = (np.isfinite(rv) & np.isfinite(rve)
             & np.isfinite(np.asarray(stars["parallax_error"], float))
             & (np.asarray(stars["m_beam"], float) > 0) & np.isfinite(np.asarray(stars["d_med_kpc"], float)))
     return stars[keep]
@@ -115,7 +115,11 @@ def plant(stars: Table, n_per: int, rng: np.random.Generator, pool: int = 20) ->
                 # the catalogue parallax carries the DR4 bias of a star like the template; the
                 # pipeline then removes it exactly as for real stars
                 bias = float(np.nan_to_num(tpl["tentative_parallax_bias"][je])) if "tentative_parallax_bias" in tpl.colnames else 0.0
-                s_rv = float(tpl_rve[je])
+                # generation uses the same total stellar uncertainty the detector assumes
+                # (effective error with the config floor), so sim and detector share one model
+                s_rv = float(max(tpl_rve[je], C.RV_ERROR_FLOOR_KMS))
+                # latent true signal velocity drawn from its posterior given the observed
+                # signal velocity (flat-prior Gaussian measurement model, as in the detector)
                 v_true = v0 + verr * rng.standard_normal()
                 rows.append({
                     "source_id": -(len(rows) + 1), "event": ev["name"], "window": w,
@@ -135,7 +139,8 @@ def completeness(stars: Table, d: np.ndarray, width: float = 0.2) -> np.ndarray:
     """Beam-weighted fraction of Gaia sources near distance d (|ln ratio| < width) that have an RV."""
     sd = np.asarray(stars["d_med_kpc"], float)
     m = np.asarray(stars["m_beam"], float)
-    has = np.isfinite(J.effective_rv(stars)[0])
+    _rv, _rve = J.effective_rv(stars)
+    has = np.isfinite(_rv) & np.isfinite(_rve)
     ok = np.isfinite(sd) & (m > 0)
     sd, m, has = sd[ok], m[ok], has[ok]
     out = np.full(d.size, np.nan)

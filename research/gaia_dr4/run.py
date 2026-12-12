@@ -32,6 +32,34 @@ def load_box(path, centre):
     return t[F.in_box(t["ra"], t["dec"], centre)]
 
 
+def query_box(centre, out: Path) -> Table:
+    """Two-step horn query (see fields.box_adql): gaia_source circle first, then
+    all_source_rvs for the source_ids that need it (finite catalogue RV or a systemic
+    solution), merged by source_id. Writes <out>.csv (merged) plus <out>_gaiasource.csv and
+    <out>_rvs.csv intermediates, each with TAP provenance from run_query."""
+    from astropy.table import vstack
+    run_query(F.box_adql(centre), Path(f"{out}_gaiasource.csv"))
+    t = load_box(Path(f"{out}_gaiasource.csv"), centre)
+    rv, _ = J.effective_rv(t)
+    need = np.isfinite(np.asarray(t["radial_velocity"], float)) | J._has_systemic(t)
+    ids = np.asarray(t["source_id"]).astype(np.int64)[need]
+    parts = []
+    for s in range(0, ids.size, 500):
+        chunk = ids[s:s + 500]
+        p = Path(f"{out}_rvs_{s // 500:03d}.csv")
+        run_query(F.rvs_by_ids_adql(chunk), p)
+        parts.append(J.load_csv(p))
+        p.unlink(missing_ok=True)
+    if parts:
+        rvs = vstack(parts, metadata_conflicts="silent") if len(parts) > 1 else parts[0]
+        t = F.merge_rvs(t, rvs)
+    else:
+        for c in F.RVS_COLUMNS:
+            t[c] = np.full(len(t), np.nan)
+    t.write(str(out) + ".csv", format="ascii.csv", overwrite=True)
+    return t
+
+
 def cmd_frames(a):
     from . import lo_frame as LF
     out = {"velocity_scenarios": C.VELOCITY_SCENARIOS, "fields": {}}
@@ -56,7 +84,7 @@ def cmd_frames(a):
 
 def cmd_wow_query(a):
     with ThreadPoolExecutor(max_workers=2) as ex:  # both horns at once
-        futs = {ex.submit(run_query, F.box_adql(c), Path(a.out) / f"wow_{horn}.csv"): horn
+        futs = {ex.submit(query_box, c, Path(a.out) / f"wow_{horn}"): horn
                 for horn, c in F.query_centres().items()}
         for fu in as_completed(futs):
             fu.result()
@@ -145,9 +173,8 @@ def _one_control(f, out: Path, n_mc: int, keep_raw: bool, exo_ids: set | None = 
     err_s = C.LOCALISATIONS[C.PRIMARY_LOCALISATION]["ra_err_s"]
     try:
         with ThreadPoolExecutor(max_workers=2) as ex:  # both horns at once
-            paths = {h: ex.submit(run_query, F.box_adql(f[h]), out / "raw" / f"{f['id']}_{h}.csv")
-                     for h in ("pos", "neg")}
-            tabs = {h: load_box(paths[h].result(), f[h]) for h in ("pos", "neg")}
+            futs = {h: ex.submit(query_box, f[h], out / "raw" / f"{f['id']}_{h}") for h in ("pos", "neg")}
+            tabs = {h: futs[h].result() for h in ("pos", "neg")}
         schemes = {"primary_loc": {h: (f[h], "loc", err_s) for h in ("pos", "neg")},
                    "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")},
                    "beam_gdec": {h: (f[h], "beam_gdec", 0.0) for h in ("pos", "neg")}}
@@ -175,9 +202,9 @@ def _one_control(f, out: Path, n_mc: int, keep_raw: bool, exo_ids: set | None = 
     except Exception as e:  # record failure, keep going
         rec = {"id": f["id"], "l": f["l"], "b": f["b"], "error": str(e)[:500]}
     if not keep_raw:
-        for h in ("pos", "neg"):
-            for ext in (".csv", ".provenance.json"):
-                (out / "raw" / f"{f['id']}_{h}{ext}").unlink(missing_ok=True)
+        for p in (out / "raw").glob(f"{f['id']}_*"):
+            if p.is_file():
+                p.unlink(missing_ok=True)
     return rec
 
 

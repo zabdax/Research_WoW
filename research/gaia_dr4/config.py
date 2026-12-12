@@ -36,14 +36,23 @@ PRIMARY_VELOCITY = "mendez2025"
 V_HELIO_OBS = VELOCITY_SCENARIOS[PRIMARY_VELOCITY]
 V_HELIO_ERR = 1.0                     # km/s, Méndez et al. 2025 Table 4
 
-# Sender-frame tolerances on the host star's heliocentric RV (km/s). Scenario choices:
-#  barycentre_corrected: the measurement tolerance itself (velocity error and half a channel).
+# Sender-frame acceptance intervals on the host star's heliocentric RV (km/s): the physical
+# half-width within which the star's TRUE velocity must lie relative to the TRUE signal
+# velocity for the signal to fall in the observed channel (physics.rv_match_prob derives the
+# match probability from this interval plus BOTH measurement uncertainties; see the audit
+# report for the derivation). Scenario choices:
+#  barycentre_corrected: the signal was detected in one 10 kHz channel, so the true sender
+#    velocity must lie within half a channel of the true signal velocity.
 #  planet_orbit_uncorrected: sender on an Earth-like orbit that does not remove its orbital
-#  motion; Earth's mean orbital speed (29.78 km/s, IAU) bounds the uncorrected term.
+#    motion; Earth's mean orbital speed (29.78 km/s, IAU) bounds the uncorrected term.
 RV_TOLERANCES = {
-    "barycentre_corrected": (V_HELIO_ERR**2 + (CHANNEL_KMS / 2) ** 2) ** 0.5,  # 1.45
+    "barycentre_corrected": CHANNEL_KMS / 2,  # 1.055 km/s (half channel)
     "planet_orbit_uncorrected": 29.78,
 }
+# Frame-test tolerance unit (km/s): quadrature sum of the signal-velocity error and half a
+# channel. Used ONLY to express frame-test offsets in tolerance multiples (physics.frame_table
+# and the manuscript's frame section); it is not a likelihood width.
+FRAME_TOLERANCE_KMS = (V_HELIO_ERR**2 + (CHANNEL_KMS / 2) ** 2) ** 0.5  # 1.45
 
 # Big Ear site: OBS_COORD in the Ohio-SETI record (lon, lat). Height is not recorded; the Earth
 # rotation term depends on it at the < 1 m/s level, so sea level is used.
@@ -61,19 +70,39 @@ RV_VARIABLE = {"chisq_pvalue_max": 0.01, "gof_min": 4.0, "min_transits": 10}
 # for nss_two_body_orbit origins (and one all_source_rvs origin) it differs from
 # radial_velocity_sys by up to 6.7 km/s. See joint.effective_rv.
 #
-# Radial-velocity error floor (ANALYSIS CHOICE, stated in the paper): catalogue formal errors
-# below RV_ERROR_FLOOR_KMS are treated as that floor, i.e. a minimum systematic uncertainty
-# level below which the formal error is not trusted. The no-floor statistic
-# (E_joint...__nofloor) is computed alongside and calibrated on the same controls.
+# Radial-velocity error floor (ANALYSIS CHOICE, stated in the paper): catalogue formal stellar
+# errors below RV_ERROR_FLOOR_KMS are treated as that floor before being combined with the
+# signal-velocity uncertainty (physics.rv_match_prob), i.e. a minimum systematic level below
+# which the formal stellar error is not trusted. The no-floor statistic
+# (E_joint...__nofloor, catalogue stellar errors as published) is computed alongside and
+# calibrated on the same controls. Injection generation uses the same floored total stellar
+# uncertainty, so simulation and detector share one measurement model.
 RV_ERROR_FLOOR_KMS = 0.5
 
 # Common-mode parallax systematics (ANALYSIS CHOICE): the DR4 bias model addresses the main
 # large-angular-scale dependencies; residual small-scale (down to ~0.1 deg) variation remains
-# (Lindegren et al. 2026). Horn fields are far smaller than that scale, so a residual could be
-# coherent across a field. We therefore also compute the joint statistic with every parallax
-# in a field shifted by +/- PARALLAX_COMMON_SHIFT_MAS (0.02 mas = 20 uas, above the ~10 uas
-# scale of the documented small-scale residuals), same shift over both horns.
+# (Lindegren et al. 2026). The beam-weighted footprint per horn is ~8 arcmin (RA) x 40 arcmin
+# (Dec, primary model) and the horns sit ~38 arcmin apart, so a residual at the 0.1 deg scale
+# need not be constant across a horn pair. We therefore compute, as labelled sensitivities:
+#  - common-mode shifts: every parallax in a field shifted by +/-0.02 mas (20 uas, above the
+#    ~10 uas scale of documented small-scale residuals), same shift over both horns;
+#  - horn-differential shifts: +0.02 mas on the positive horn, -0.02 on the negative (and the
+#    reverse), i.e. a step at the horn separation;
+#  - RA/Dec gradients: linear ramps reaching +/-0.02 mas at the field edges (normalised by
+#    each field's own RA/Dec span in joint.star_probabilities).
+# Together these bracket uniform, stepped and linearly-varying residual patterns at the
+# documented amplitude scale; they are conservative sensitivities, not a validated covariance
+# model (no public DR4 small-scale parallax covariance is available to us).
 PARALLAX_COMMON_SHIFT_MAS = 0.02
+PARALLAX_GRADIENT_EDGE_MAS = 0.02
+
+# Parallax uncertainty inflation (sensitivity grid, not a correction): Hernandez et al. 2026
+# (Gaia DR4 astrometric solution, Sect. 7.4) state that DR4 formal astrometric uncertainties
+# are generally underestimated by a moderate factor, usually 1.05 to 1.3, seen in quasar
+# parallaxes and bright-star binary/cluster differences, and that no general prescription
+# exists. We therefore bracket that documented range with multiplicative factors applied to
+# every parallax error, in both the Wow! field and every control field.
+PARALLAX_INFLATION_FACTORS = (1.05, 1.15, 1.30)
 
 # ANALYSIS PARAMETERS (choices, not measurements). Each is reported as a stated scenario:
 # reaction windows, query box sizes, control-field ranges and EDSD length scale below.

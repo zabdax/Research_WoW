@@ -23,6 +23,19 @@ from . import joint as J
 KMS_TO_KPC_PER_YR = 1.0 / 977792.22 / 1000.0  # 1 km/s = 1.0227e-6 pc/yr = 1.0227e-9 kpc/yr
 
 
+def propagate(ra_deg, dec_deg, pmra_mas_yr, pmdec_mas_yr, vr_kms, d_kpc, dt_yr):
+    """Position/distance at emission epoch (catalogue epoch minus dt), first-order.
+
+    Gaia pmra already includes cos(dec) (pmra*), so d(dec) = pmdec*dt and
+    d(ra) = pmra*dt/cos(dec), both in mas. Radial: d_emit = d - v_r * dt (approaching star,
+    v_r < 0, was farther). Returns (ra_deg, dec_deg, d_emit_kpc) at t_emit = t_cat - dt.
+    """
+    ra_e = ra_deg - pmra_mas_yr * dt_yr / (3.6e6 * np.cos(np.radians(dec_deg)))
+    dec_e = dec_deg - pmdec_mas_yr * dt_yr / 3.6e6
+    d_emit = d_kpc - vr_kms * KMS_TO_KPC_PER_YR * dt_yr
+    return ra_e, dec_e, d_emit
+
+
 def _ddelay(d, D, c):
     """Partial derivatives of tau (yr) with respect to d (kpc), D (kpc) and theta (rad)."""
     r = np.sqrt(D ** 2 + d ** 2 - 2 * D * d * c)
@@ -87,8 +100,8 @@ def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: flo
     post1 = P.DistancePosterior(plx[sel] + shift, eplx[sel], zp=0.0)
     pmra_s = np.asarray(t["pmra"], float)[sel]                     # Gaia pmra already includes cos(dec)
     pmdec_s = np.asarray(t["pmdec"], float)[sel]                   # mas/yr
-    ra_emit = np.asarray(t["ra"], float)[sel] - pmra_s * dt / (3.6e6 * np.cos(star.dec.rad))
-    dec_emit = np.asarray(t["dec"], float)[sel] - pmdec_s * dt / 3.6e6
+    ra_emit, dec_emit, _ = propagate(np.asarray(t["ra"], float)[sel], np.asarray(t["dec"], float)[sel],
+                                      pmra_s, pmdec_s, vr, d, dt)
     star_emit = SkyCoord(ra_emit * u.deg, dec_emit * u.deg)
     out["effect_on_statistics"] = {}
     for w in C.REACTION_WINDOWS_YR:

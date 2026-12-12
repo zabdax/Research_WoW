@@ -260,17 +260,27 @@ def ellipsoid_match_prob(star: SkyCoord, d_samples: np.ndarray, event: dict, win
 
 # ------------------------------------------------------------------ RV ------
 def rv_match_prob(rv, rv_err, tol: float, v_target: float | None = None,
-                  floor: float = C.RV_ERROR_FLOOR_KMS) -> np.ndarray:
-    """P(|RV_true - v_target| <= tol) for Gaussian RV errors; NaN where no RV.
+                  floor: float = C.RV_ERROR_FLOOR_KMS, sigma_sig: float = C.V_HELIO_ERR) -> np.ndarray:
+    """P(|v_star_true - v_sig_true| <= tol | both velocity measurements), Gaussian model.
 
-    Errors below `floor` (config.RV_ERROR_FLOOR_KMS, a stated analysis choice: a minimum
-    systematic level) are raised to the floor; floor=0 uses the catalogue errors as published.
+    Derivation (independent Gaussian measurements, flat priors on the two true velocities):
+    v_star_obs ~ N(v_star_true, s_star^2) with s_star = max(rv_err, floor), and
+    v_sig_obs (= v_target) ~ N(v_sig_true, sigma_sig^2). The difference of the true velocities
+    given the observed difference D = rv - v_target is then N(D, s_star^2 + sigma_sig^2), so
+
+        P = Phi((tol - D)/s) - Phi((-tol - D)/s),   s = sqrt(s_star^2 + sigma_sig^2).
+
+    `tol` is the PHYSICAL acceptance half-width (config.RV_TOLERANCES: half a channel for the
+    strict test), not a measurement uncertainty: each uncertainty enters exactly once, in the
+    denominator. floor=0 uses the catalogue stellar errors as published (sigma_sig still
+    applies). NaN where no RV.
     """
     v_target = C.V_HELIO_OBS if v_target is None else v_target
     rv = np.asarray(rv, float)
-    s = np.maximum(np.asarray(rv_err, float), floor)
+    s_star = np.maximum(np.asarray(rv_err, float), floor)
+    s = np.hypot(s_star, sigma_sig)
     p = norm.cdf((v_target + tol - rv) / s) - norm.cdf((v_target - tol - rv) / s)
-    return np.where(np.isfinite(rv), p, np.nan)
+    return np.where(np.isfinite(rv) & np.isfinite(s_star), p, np.nan)
 
 
 # ---------------------------------------------------------------- EIRP ------

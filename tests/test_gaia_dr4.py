@@ -50,8 +50,31 @@ def test_distance_sampler_high_snr():
 
 
 def test_rv_match_prob():
-    p = P.rv_match_prob([-84.0, 0.0, np.nan], [0.5, 0.5, 1.0], tol=1.5)
-    assert p[0] > 0.99 and p[1] < 1e-6 and np.isnan(p[2])
+    # coherent model: denominator sqrt(s_star^2 + sigma_sig^2), tol = physical half-width
+    from scipy.stats import norm as _n
+    p = P.rv_match_prob([-84.0, 0.0, np.nan], [0.5, 0.5, 1.0], tol=C.CHANNEL_KMS / 2, v_target=-84.0)
+    s = np.hypot(0.5, C.V_HELIO_ERR)
+    assert p[0] == pytest.approx(2 * _n.cdf((C.CHANNEL_KMS / 2) / s) - 1) and p[1] < 1e-6 and np.isnan(p[2])
+
+
+def test_rv_match_prob_matches_independent_monte_carlo():
+    """Independent check: sample both true velocities from their posteriors and count matches;
+    must agree with the closed form (different code path than the helper under test)."""
+    rng = np.random.default_rng(7)
+    v_star_obs, v_sig_obs, s_star, s_sig, delta = -80.0, -84.0, 2.0, 1.0, C.CHANNEL_KMS / 2
+    vs = rng.normal(v_star_obs, s_star, 400_000)
+    vg = rng.normal(v_sig_obs, s_sig, 400_000)
+    mc = float(np.mean(np.abs(vs - vg) <= delta))
+    p = P.rv_match_prob([v_star_obs], [s_star], tol=delta, v_target=v_sig_obs, floor=0.0)[0]
+    assert mc == pytest.approx(p, abs=0.004)
+    # limits: both uncertainties -> 0 gives the indicator of the acceptance interval
+    p_in = P.rv_match_prob([-84.5], [0.0], tol=delta, v_target=-84.0, floor=0.0, sigma_sig=0.0)[0]
+    p_out = P.rv_match_prob([-80.0], [0.0], tol=delta, v_target=-84.0, floor=0.0, sigma_sig=0.0)[0]
+    assert p_in == pytest.approx(1.0) and p_out == pytest.approx(0.0)
+    # larger signal uncertainty at zero offset must DECREASE the match probability
+    p_lo = P.rv_match_prob([-84.0], [0.5], tol=delta, v_target=-84.0, sigma_sig=0.1)[0]
+    p_hi = P.rv_match_prob([-84.0], [0.5], tol=delta, v_target=-84.0, sigma_sig=3.0)[0]
+    assert p_hi < p_lo
 
 
 def test_eirp_at_1kpc():
@@ -68,7 +91,39 @@ def test_membership_weight_shapes():
 def test_box_adql_uses_spatial_index():
     q = F.box_adql(F.query_centres()["pos"])
     assert "CONTAINS(POINT('ICRS', g.ra, g.dec), CIRCLE(" in q and "gaiadr4.gaia_source" in q
-    assert "LEFT JOIN gaiadr4.all_source_rvs" in q and "r.rv_chisq_pvalue" in q
+    assert "JOIN" not in q  # two-step query: no heavy all_source_rvs join in the spatial query
+    q2 = F.rvs_by_ids_adql([1, 2, 3])
+    assert "gaiadr4.all_source_rvs" in q2 and "source_id IN (1,2,3)" in q2 and "radial_velocity_sys" in q2
+
+
+def test_merge_rvs_unique_and_left_join():
+    stars = Table({"source_id": [1, 2, 3], "ra": [0.0, 1.0, 2.0]})
+    rvs = Table({"source_id": [2, 1], "rv_chisq_pvalue": [0.5, 0.1],
+                 "radial_velocity_sys": [-80.0, -84.0], "radial_velocity_sys_error": [1.0, 2.0]})
+    m = F.merge_rvs(stars, rvs)
+    assert list(m["source_id"]) == [1, 2, 3] and m["radial_velocity_sys"][0] == -84.0
+    assert np.isnan(m["radial_velocity_sys"][2])
+    dup = Table({"source_id": [1, 1], "rv_chisq_pvalue": [0.1, 0.2],
+                 "radial_velocity_sys": [0.0, 0.0], "radial_velocity_sys_error": [1.0, 1.0]})
+    with pytest.raises(ValueError):
+        F.merge_rvs(stars, dup)
+
+
+def test_propagate_matches_astropy_space_motion():
+    """geometry_checks.propagate back-propagation vs astropy's apply_space_motion (independent)."""
+    from research.gaia_dr4 import geometry_checks as G
+    from astropy.time import Time
+    ra, dec, plx, pmra, pmdec, vr, dt = 291.26, -26.95, 10.0, 12.0, -7.0, -30.0, 3000.0
+    d = 1000.0 / plx / 1000.0  # kpc (plx mas)
+    ra_e, dec_e, d_e = G.propagate(ra, dec, pmra, pmdec, vr, d, dt)
+    sc = SkyCoord(ra * u.deg, dec * u.deg, distance=(1000.0 / plx) * u.pc,
+                  pm_ra_cosdec=pmra * u.mas / u.yr, pm_dec=pmdec * u.mas / u.yr,
+                  radial_velocity=vr * u.km / u.s, obstime=Time(2017.5, format='jyear'))
+    back = sc.apply_space_motion(new_obstime=Time(2017.5 - dt, format='jyear'))
+    # first-order propagation vs astropy's exact space motion: agreement to ~0.2 arcsec over 3000 yr
+    assert back.ra.deg - float(ra_e) == pytest.approx(0, abs=5e-5)
+    assert back.dec.deg - float(dec_e) == pytest.approx(0, abs=5e-5)
+    assert back.distance.to(u.kpc).value - float(d_e) == pytest.approx(0, abs=2e-3)
 
 
 def test_control_fields_deterministic_and_away_from_wow():
@@ -278,6 +333,7 @@ def test_parallax_treatments_follow_dr4_sign_convention():
 
 def test_rv_classes():
     t = Table({"radial_velocity": [np.nan, 10.0, 10.0, 10.0, 10.0],
+               "radial_velocity_error": [np.nan, 1.0, 1.0, 1.0, 1.0],
                "has_systemic_rv": ["false", "false", "true", "false", "false"],
                "rv_chisq_pvalue": [np.nan, 0.5, 0.001, 0.001, 0.001],
                "rv_renormalised_gof": [np.nan, 1.0, 9.0, 9.0, 9.0],
@@ -301,18 +357,20 @@ def test_effective_rv_uses_systemic_velocity_where_published():
     assert rv[1] == 0.0                              # no systemic solution: catalogue value
     assert rv[2] == -84.0                            # sys missing: catalogue fallback
     p = J.star_probabilities(t, n_mc=8)
-    assert p["p_rv_barycentre_corrected"][0] > 0.99  # test sees the systemic velocity
+    assert p["p_rv_barycentre_corrected"][0] > 0.6    # test sees the systemic velocity
+    assert p["p_rv_barycentre_corrected"][1] < 1e-6   # catalogue-only source stays unmatched
     assert list(J.rv_classes(t)) == [2, 1, 2]
 
 
 def test_rv_error_floor_is_explicit_and_removable():
-    # a star just outside the tolerance with a very precise catalogue RV: flooring the
-    # error at 0.5 km/s widens the match probability by orders of magnitude
+    # flooring the stellar error widens the combined uncertainty (which also contains the
+    # 1 km/s signal uncertainty), so the match probability at a fixed offset rises modestly
     p_floor = P.rv_match_prob([2.0], [0.1], tol=1.45, v_target=0.0)
     p_raw = P.rv_match_prob([2.0], [0.1], tol=1.45, v_target=0.0, floor=0.0)
-    assert p_floor[0] == pytest.approx(0.136, abs=0.01)      # sigma floored to 0.5 km/s
-    assert p_raw[0] < p_floor[0] / 100                       # sigma=0.1 km/s as published
+    assert p_raw[0] < p_floor[0] < 0.5
     assert C.RV_ERROR_FLOOR_KMS == 0.5
+    assert C.RV_TOLERANCES["barycentre_corrected"] == pytest.approx(C.CHANNEL_KMS / 2)
+    assert C.FRAME_TOLERANCE_KMS == pytest.approx(np.hypot(C.V_HELIO_ERR, C.CHANNEL_KMS / 2))
 
 
 def _variant_schemes():
@@ -345,8 +403,26 @@ def test_variant_joints_identical_when_computed_on_rv_subset_only():
     # timing-only variant expectations are emitted only for the full computation
     assert "E_ell_w1__plx_none" in full["x"] and "E_ell_w1__plx_none" not in sub["x"]
     # every alternative treatment is present as a joint variant
-    for tag in ("plx_none", "plx_dr4_bias_syst", "indep", "plx_cm_p20", "plx_cm_m20", "altev", "nofloor"):
+    for tag in ("plx_none", "plx_dr4_bias_syst", "indep", "plx_cm_p20", "plx_cm_m20", "altev", "nofloor",
+                "plx_infl_lo", "plx_infl_mid", "plx_infl_hi", "plx_horn_p", "plx_horn_m",
+                "plx_grad_ra", "plx_grad_dec"):
         assert any(k.endswith("__" + tag) for k in sub["x"]), tag
+
+
+def test_usable_rv_counts_use_effective_velocity():
+    """A systemic-only source (catalogue RV missing, systemic present) counts as having an RV,
+    and vice versa a catalogue RV without a usable uncertainty does not."""
+    c = F.horn_centres("mendez2025")
+    rows = {"source_id": [1, 2], "ra": [c["pos"].ra.deg] * 2, "dec": [c["pos"].dec.deg] * 2,
+            "parallax": [2.0, 2.0], "parallax_error": [0.05, 0.05],
+            "radial_velocity": [np.nan, -10.0], "radial_velocity_error": [np.nan, np.nan],
+            "has_systemic_rv": ["true", "false"],
+            "radial_velocity_sys": [-84.0, np.nan], "radial_velocity_sys_error": [1.0, np.nan]}
+    tpos = Table(rows)
+    tneg = tpos[:0]
+    t, summ = J.analyse({"pos": tpos, "neg": tneg}, _variant_schemes(), n_mc=16)
+    assert summ["x"]["n_eff_with_rv"] == pytest.approx(1.0)   # only the systemic source
+    assert list(J.rv_classes(t)) == [2, 0]
 
 
 def test_geometry_checks_report_full_propagation(tmp_path):
