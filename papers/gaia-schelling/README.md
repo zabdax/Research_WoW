@@ -36,7 +36,7 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
 - Authors: Shaad and Khan, from the paper-rev2 author block (ORCIDs, affiliations, e-mails). Both authors have confirmed (2026-12-11).
 - AI-use disclosure: drafted in the acknowledgements; the authors should confirm the wording.
 - Gaia DR4 is cited as Gaia Collaboration, Brown, Vallenari et al. 2026, arXiv:2612.06191 (accepted in A&A); add the journal reference once published.
-- Zenodo: the paper cites the repository's concept DOI 10.5281/zenodo.23301439 (GitHub integration; v1.0.0 and v1.0.1 exist). A new GitHub release mints the version DOI for this paper; cite it once minted. (paper-rev2 cited 10.5281/zenodo.23301789, which belongs to the separate Research_WoW-open repository.)
+- Zenodo: the public archive is Research_WoW-open, concept DOI 10.5281/zenodo.23301789; release v2.0.0 of that repository is archived as 10.5281/zenodo.25120683, the version DOI cited in the paper.
 - Every reference in `references.bib` was checked against its arXiv or Crossref record on 2026-12-11.
 
 ## Referee revision (branch `referee-revision`)
@@ -62,3 +62,21 @@ summary. Audit records: `audit/REVIEW_RESPONSE.md`, `audit/METHODOLOGICAL_CHANGE
 - `aasjournalv7.bst` is patched in one place (`format.lab.names`): the stock style adds a blank where an
   author's initials would go, so authors without initials (collaborations, organisations) were cited as
   "( Gaia Collaboration". The journal's production system uses its own style file.
+
+## Reproducing the numbers without rerunning the analysis
+
+The public repository [Research_WoW-open](https://github.com/zabdax/Research_WoW-open) holds the derived
+outputs of the analysis run used in the paper (GitHub Actions run 48934591141, commit a24c273) in
+`data/gaia_dr4/run_48934591141/` (frame test, Wow! field summaries, star table, all 1000 control-field
+records, injection results). From the repository root:
+
+```
+python papers/gaia-schelling/unpack_run.py
+python papers/gaia-schelling/make_numbers.py --wow-field results/gaia_dr4/run_48934591141/wow-field --summary results/gaia_dr4/run_48934591141/summary
+python papers/gaia-schelling/make_figures.py --wow-field results/gaia_dr4/run_48934591141/wow-field --summary results/gaia_dr4/run_48934591141/summary --controls results/gaia_dr4/run_48934591141/controls
+cd papers/gaia-schelling && tectonic -X compile manuscript.tex
+```
+
+To rerun the analysis itself, start the `gaia-schelling` workflow from the Actions tab (about two hours
+on GitHub runners). The run's logs are kept in the authors' working repository; its derived outputs,
+query records (`*.provenance.json`) and package versions (`environment.txt`) are archived here.

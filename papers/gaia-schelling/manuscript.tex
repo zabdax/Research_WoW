@@ -5,6 +5,8 @@
 \input{numbers}
 \newcommand{\wow}{Wow!\ signal}
 \newcommand{\kms}{km\,s$^{-1}$}
+% Zenodo version DOI of release v2.0.0 of zabdax/Research_WoW-open (minted 2026-12-12)
+\newcommand{\VersionDOI}{v2.0.0, \dataset[doi:10.5281/zenodo.25120683]{https://doi.org/10.5281/zenodo.25120683}}
 
 % float placement: let tables and figures share pages with text instead of leaving float-only pages
 \renewcommand{\topfraction}{0.9}
@@ -287,7 +289,7 @@ AI disclosure: an AI coding agent (Claude Code, Anthropic, Claude Opus 5.5 model
 
 \vspace{1ex}
 \section*{Data availability}
-All code, query records and generated numbers are in the public repository \url{https://github.com/zabdax/Research_WoW}. Every number in this paper is produced by \texttt{papers/gaia-schelling/make\_numbers.py} from the outputs of the \texttt{gaia-schelling} workflow, and every figure by \texttt{make\_figures.py} from the same outputs. The code is archived on Zenodo (concept DOI \dataset[10.5281/zenodo.23301439]{https://doi.org/10.5281/zenodo.23301439}); the release used for this paper will be cited by its version DOI.
+All code, query records, generated numbers and the derived outputs of the analysis run are in the public repository \url{https://github.com/zabdax/Research_WoW-open}. Every number in this paper is produced by \texttt{papers/\allowbreak gaia-schelling/\allowbreak make\_numbers.py} from those outputs, every figure by \texttt{make\_figures.py}, and the outputs themselves by the \texttt{gaia-schelling} workflow, which reruns the full analysis from the Gaia archive. The repository is archived on Zenodo (concept DOI \dataset[10.5281/zenodo.23301789]{https://doi.org/10.5281/zenodo.23301789}); the version used for this paper is \VersionDOI.
 
 \bibliography{references}{}
 \bibliographystyle{aasjournalv7}

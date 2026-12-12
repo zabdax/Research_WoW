@@ -1,8 +1,8 @@
 # Response to the two referee reports
 
-Branch `referee-revision`; pipeline run
-[48934591141](https://github.com/zabdax/Research_WoW/actions/runs/48934591141) (commit `a24c273`: 63 jobs,
-999 control fields completed, 1 failed). Every number below comes from that run, through
+Pipeline run 48934591141 of the `gaia-schelling` workflow (commit `a24c273`: 63 jobs, 999 control
+fields completed, 1 failed). Its derived outputs are archived in `data/gaia_dr4/run_48934591141/` of
+Research_WoW-open. Every number below comes from that run, through
 `make_numbers.py`. The full macro diff is in `BASELINE_VS_REVISED_numbers.md`; the code changes are
 in `METHODOLOGICAL_CHANGES.md`.
 
@@ -112,9 +112,9 @@ Verdicts: **correct** (applied), **partly correct** (applied with a different tr
   Against longitude-matched controls it is 0.20. Both are stated in the table note.
 - **Double commas: correct.** Fixed via publisher/url fields.
 - **Reproducibility links.**
-  - The repository is public.
-  - The Zenodo concept DOI 10.5281/zenodo.23301439 belongs to this repository.
-  - The version DOI is minted by a GitHub release, which needs the authors' approval.
+  - The public archive is https://github.com/zabdax/Research_WoW-open, with the derived outputs of
+    the run in `data/gaia_dr4/run_48934591141/`.
+  - Its Zenodo concept DOI is 10.5281/zenodo.23301789; release v2.0.0 is 10.5281/zenodo.25120683.
 
 ## Referee 2 (directive)
 
