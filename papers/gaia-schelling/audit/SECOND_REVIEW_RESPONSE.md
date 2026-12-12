@@ -44,7 +44,23 @@ min-p calibration, per-event injection recovery. No action needed.
 
 ## Rerun
 
-Full `gaia-schelling` workflow dispatched on the revised code (run id recorded in the
-commit that updates `numbers.tex` from its artifacts). All manuscript numbers regenerate
-from that run; no number from run 48934591141 is carried over except through the new run's
-own outputs.
+Full `gaia-schelling` workflow run **48966157694** on the revised code (all 60 control
+chunks, Wow! field, injections; 908 of 1,000 control fields completed, 92 failed on
+archive-aborted queries and excluded). All manuscript numbers regenerate from that run;
+no number from run 48934591141 is carried over.
+
+Headline values from run 48966157694:
+
+- Primary statistic: 0.0020 expected joints, control median 0.00086, p = 0.30.
+- Every alternative treatment now control-calibrated (Table 6): uncorrected parallaxes
+  p = 0.22, bias-as-systematic p = 0.36, independent-events p = 0.30, alternative
+  supernova constants p = 0.37, common-mode +0.02 mas p = 0.37 / -0.02 mas p = 0.25,
+  no RV floor p = 0.30.
+- Systemic audit in the rerun's own star table: 14 systemic sources, 5 whose consolidated
+  catalogue RV differs from `radial_velocity_sys` (macro `NSysDiff`) — the same five
+  identified by the direct archive query before the fix.
+- Full-propagation geometry: max radial delay shift 1.8 yr, tangential 0.83 yr; joint
+  contribution 0.00195 -> 0.00195 (1 yr window).
+- Family-wise calibration over the enlarged statistic family: 228 statistics, minimum
+  Wow! p = 0.015, family-wise p = 0.39.
+- Completeness-weighted injection recovery: 30% (1 yr) / 27% (10 yr) at 5% FAR.

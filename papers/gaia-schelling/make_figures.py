@@ -121,8 +121,9 @@ VLABEL = {"mendez2025": "M\u00e9ndez 2025", "software_zero_point": "software zer
 
 def fig_rv(out: Path, stars_csv: Path) -> None:
     from astropy.table import Table
+    from research.gaia_dr4 import joint as J
     t = Table.read(str(stars_csv), format="ascii.csv")
-    rv_all = np.asarray(t["radial_velocity"], float)
+    rv_all = J.effective_rv(t)[0]  # systemic velocity where DR4 publishes one
     m_all = np.asarray(t["m_beam"], float)
     d_all = np.asarray(t["d_med_kpc"], float) * 1e3
     pe_all = np.asarray(t["p_ell_any_w10"], float)
