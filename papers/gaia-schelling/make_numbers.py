@@ -285,7 +285,7 @@ def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
         v = LO.FREQUENCY_VERSIONS[k]
         m += [macro(f"Zp{tag}", f(v["f2loc"], 1)), macro(f"Order{tag}", "inverted" if v["inverted"] else "original")]
         if v["published_mhz"] is not None:
-            m.append(macro(f"FreqPub{tag}", f"{v['published_mhz']:g}"))
+            m.append(macro(f"FreqPub{tag}", repr(v["published_mhz"])))
     fv = lo["frequency_versions"]
     for k, tag in (("ehman1997", "Ehman"), ("kraus1994", "Kraus")):
         m += [macro(f"VelSky{tag}", f(fv[k]["f_sky_mhz"], 4)), macro(f"VelTopo{tag}", f(fv[k]["v_topo_kms"], 1)),
@@ -326,7 +326,8 @@ def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
               macro("CasStarPell", f(pe, 2)), macro("CasStarW", f(mbj, 2))]
         for k, tag in VTAG.items():
             pr = float(np.nan_to_num(stars["p_rv_barycentre_corrected" + VSUF[k]][j]))
-            m += [macro(f"CasStarPrv{tag or 'Mendez'}", g(pr, 2)), macro(f"CasStarJoint{tag or 'Mendez'}", g(mbj * pr * pe, 2))]
+            tiny = lambda x: r"$<10^{-6}$" if 0 <= x < 1e-6 else g(x, 2)
+            m += [macro(f"CasStarPrv{tag or 'Mendez'}", tiny(pr)), macro(f"CasStarJoint{tag or 'Mendez'}", tiny(mbj * pr * pe))]
     # Wow!-field sensitivity variants: union vs independent product, parallax treatments, RV classes, beam shape
     for w, wn in ((1, "One"), (10, "Ten")):
         for tag, nm in (("indep", "Indep"), ("plx_none", "PlxNone"), ("plx_dr4_bias_syst", "PlxSyst")):
@@ -363,6 +364,29 @@ def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
         m += [macro(n_, PENDING) for n_ in ("CtlNLocal", "CtlNPos", "WowLField", "EJointOneLocZeroFrac", "PPrimary")]
         m += [macro(f"{nm}{sfx}", PENDING) for nm in ("EJointOneBeam", "EJointTenBeam", "EEllTenBeam", "ERvBeam",
                                                        "MaxJointTenBeam", "EJointOneLoc") for sfx in ("PLocal", "PPos")]
+    # family-wise calibration of the smallest p (min-p over control fields), and the loose-tolerance stars
+    fw = ctl.get("familywise", {}) if ctl else {}
+    for fam, nm in (("all", "All"), ("strict_tolerance", "Strict"), ("primary_velocity_strict", "Primary")):
+        r = fw.get(fam)
+        m += [macro(f"FwP{nm}", f(r["familywise_p"], 2) if r else PENDING),
+              macro(f"FwMinP{nm}", f(r["wow_min_p"], 3) if r else PENDING),
+              macro(f"FwN{nm}", str(r["n_statistics"]) if r else PENDING)]
+    for k, tag in VTAG.items():
+        kk = "max_joint_planet_orbit_uncorrected_w10" + VSUF[k]
+        r = ctl["metrics"].get(f"beam:{kk}") if ctl else None
+        m += [macro(f"MaxJointOrbitBeam{tag or 'Mendez'}", g(sb[kk])),
+              macro(f"MaxJointOrbitBeam{tag or 'Mendez'}P", f(r["p_value_ge"], 2) if r else PENDING)]
+    sid_ = np.asarray(stars["source_id"]).astype(np.int64)
+    for star_id, nm in ((6765794503164577024, "Tycho"), (6765794709322804480, "Far")):
+        jj = np.flatnonzero(sid_ == star_id)
+        if jj.size:
+            jj = int(jj[0])
+            m += [macro(f"{nm}StarD", f(1000 * float(stars["d_med_kpc"][jj]), 0)),
+                  macro(f"{nm}StarRv", f(float(stars["radial_velocity"][jj]), 1)),
+                  macro(f"{nm}StarRvErr", f(float(stars["radial_velocity_error"][jj]), 1)),
+                  macro(f"{nm}StarW", f(float(stars["m_beam"][jj]), 2)),
+                  macro(f"{nm}StarPell", f(float(stars["p_ell_any_w10"][jj]), 2)),
+                  macro(f"{nm}StarG", f(float(stars["phot_g_mean_mag"][jj]), 1))]
     # injection threshold checks and recovery by precision
     if not inj:
         m += [macro(f"{a_}{wn}{qn}", PENDING) for a_ in ("InjFarSplit", "InjEffLo", "InjEffHi")

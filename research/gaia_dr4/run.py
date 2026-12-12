@@ -200,6 +200,52 @@ def cmd_controls(a):
             print(rec["id"], rec.get("error", "ok"), flush=True)
 
 
+def familywise_min_p(wow: dict, good: list, pairs) -> dict:
+    """Calibrate the smallest p-value over many correlated statistics (min-p method).
+
+    Each control field is treated as a pseudo-Wow! field: its p-value on every statistic is computed
+    against the other controls (leave one out), and its minimum over a family of statistics is
+    recorded. The family-wise p of the Wow! field is the fraction of controls whose minimum is at
+    least as small as the Wow! field's minimum. Families: all statistics; the strict (barycentre-
+    corrected) tolerance only; the primary velocity only."""
+    keys, W, X = [], [], []
+    for wscheme, cscheme in pairs:
+        for key, val in wow[wscheme].items():
+            if not isinstance(val, (int, float)) or key in ("n_eff",) or key.startswith("n_eff"):
+                continue
+            vals = [r["summary"].get(cscheme, {}).get(key) for r in good]
+            if any(v is None for v in vals):
+                continue
+            keys.append(f"{wscheme}:{key}")
+            W.append(float(val))
+            X.append(np.array(vals, float))
+    if not keys:
+        return {}
+    X = np.vstack(X)                                    # (n_stat, n_ctl)
+    W = np.array(W)
+    n = X.shape[1]
+    # leave-one-out p of control j: (1 + #{i != j: x_i >= x_j}) / n
+    ranks = np.empty_like(X)
+    for k in range(X.shape[0]):
+        x = X[k]
+        srt = np.sort(x)
+        ranks[k] = (n - np.searchsorted(srt, x, side="left")) - 1   # others >= x_j
+    p_ctl = (1 + ranks) / n
+    p_wow = (1 + np.sum(X >= W[:, None], axis=1)) / (1 + n)
+    fams = {"all": np.ones(len(keys), bool),
+            "strict_tolerance": np.array(["barycentre_corrected" in k or "E_ell" in k for k in keys]),
+            "primary_velocity_strict": np.array([("barycentre_corrected" in k and "__" not in k.split(":")[1]) or
+                                                 ("E_ell" in k and "__" not in k.split(":")[1]) for k in keys])}
+    out = {}
+    for name, sel in fams.items():
+        mw = float(p_wow[sel].min())
+        mc = p_ctl[sel].min(axis=0)
+        out[name] = {"n_statistics": int(sel.sum()), "wow_min_p": mw,
+                     "wow_min_p_statistic": keys[int(np.flatnonzero(sel)[np.argmin(p_wow[sel])])],
+                     "familywise_p": float((1 + np.sum(mc <= mw)) / (1 + n))}
+    return out
+
+
 def cmd_summarize(a):
     wow = json.loads((Path(a.wow) / "wow_summary.json").read_text())["summary"]
     recs = []
@@ -239,6 +285,7 @@ def cmd_summarize(a):
                 report["subsets"][sname][f"{wscheme}:{key}"] = {
                     "control_median": float(np.median(cs)), "control_p95": float(np.percentile(cs, 95)),
                     "p_value_ge": float((1 + np.sum(cs >= val)) / (1 + cs.size))}
+    report["familywise"] = familywise_min_p(wow, good, pairs)
     wow_rec = json.loads((Path(a.wow) / "wow_summary.json").read_text())
     if "anomalies" in wow_rec:
         ga = [r for r in good if "anomalies" in r]
