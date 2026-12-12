@@ -39,7 +39,12 @@ def g(x, sig=2):
         return PENDING
     if x == 0:
         return "0"
-    s = f"{x:.{sig}g}"
+    s = f"{x:#.{sig}g}"            # '#' keeps significant trailing zeros
+    if "e" not in s:
+        s = s.rstrip(".")
+    else:
+        m_, e_ = s.split("e")
+        s = m_.rstrip(".") + "e" + e_
     if s.startswith("-") and "e" not in s:
         return "\\textminus " + s[1:]
     if "e" in s:
@@ -194,6 +199,8 @@ def main(argv=None):
     for pkg in ("astropy", "numpy", "scipy"):
         ver = next((l.split("==")[1] for l in env if l.lower().startswith(pkg + "==")), PENDING)
         m.append(macro(f"Ver{pkg.capitalize()}", ver))
+    import matplotlib  # the figures are drawn by make_figures.py in this same environment
+    m.append(macro("VerMatplotlib", matplotlib.__version__))
     # ---------------- record inputs (frozen vector, via config) and transmitter power
     for ver, tag in (("mendez2025", "Mendez"), ("ehman2017", "Ehman"), ("phl2026", "Phl")):
         L = C.LOCALISATIONS[ver]

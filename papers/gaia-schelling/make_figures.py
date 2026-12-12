@@ -116,7 +116,7 @@ def fig_controls(out: Path, wow: dict, ctl: list[dict], summ: dict) -> None:
 
 YELLOW = "#f2a600"
 VLABEL = {"mendez2025": "M\u00e9ndez 2025", "software_zero_point": "software zero point",
-          "ehman1997": "Ehman 1997", "kraus1994": "Kraus 1994"}
+          "ehman1997": "Ehman 1998", "kraus1994": "Kraus 1994"}
 
 
 def fig_rv(out: Path, stars_csv: Path) -> None:
