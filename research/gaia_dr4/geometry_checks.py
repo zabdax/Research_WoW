@@ -20,7 +20,7 @@ from . import config as C
 from . import physics as P
 from . import joint as J
 
-KMS_TO_KPC_PER_YR = 1.0 / 977792.22  # 1 km/s = 1.0227e-3 pc/yr
+KMS_TO_KPC_PER_YR = 1.0 / 977792.22 / 1000.0  # 1 km/s = 1.0227e-6 pc/yr = 1.0227e-9 kpc/yr
 
 
 def _ddelay(d, D, c):
@@ -33,19 +33,27 @@ def _ddelay(d, D, c):
     return dtau_dd, dtau_dD, dtau_dth
 
 
-def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: float = 0.5) -> dict:
+def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: float = 0.5,
+        min_pell: float = 0.01) -> dict:
     t = J.load_csv(Path(stars_csv))
     m = np.asarray(t["m_beam"], float)
     rv = np.asarray(t["radial_velocity"], float)
     plx, eplx = J.corrected_parallax(t)
-    sel = (m > min_weight) & np.isfinite(rv) & (plx / eplx > 5)
+    pe = np.nan_to_num(np.asarray(t[f"p_ell_any_w{max(C.REACTION_WINDOWS_YR):g}"], float))
+    # only stars that contribute to the ellipsoid statistic: for the others the timing is irrelevant
+    # (and for very distant stars a linear motion over tens of thousands of years is meaningless)
+    sel = (m > min_weight) & np.isfinite(rv) & (plx / eplx > 5) & (pe > min_pell)
     d = 1.0 / plx[sel]
     vr = rv[sel]
     mu = np.hypot(np.asarray(t["pmra"], float)[sel], np.asarray(t["pmdec"], float)[sel])  # mas/yr
     star = SkyCoord(np.asarray(t["ra"], float)[sel] * u.deg, np.asarray(t["dec"], float)[sel] * u.deg)
     t_emit = C.EVENT_YEAR - d * P.LY_PER_KPC
     dt = ref_epoch - t_emit                                    # yr between emission and catalogue epoch
-    out = {"ref_epoch": ref_epoch, "n_stars": int(sel.sum()), "min_beam_weight": min_weight, "events": {}}
+    out = {"ref_epoch": ref_epoch, "n_stars": int(sel.sum()), "min_beam_weight": min_weight,
+           "min_p_ell_any": min_pell, "events": {}}
+    if not sel.any():
+        J.write_json(out, Path(out_dir) / "geometry_checks.json")
+        return out
     for ev in C.EVENTS:
         evc = SkyCoord(ev["ra"], ev["dec"])
         c = np.cos(star.separation(evc).rad)
@@ -66,6 +74,20 @@ def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: flo
             "max_ratio_motion_to_event_spread": float(np.max(ratio)),
             "max_dtau_per_arcmin_event_position_yr": float(np.max(g_th) * np.radians(1 / 60)),
         }
+    # effect on the statistics: recompute the union with the emission-epoch distance (radial motion)
+    m_s, pr_s = m[sel], np.nan_to_num(np.asarray(t["p_rv_barycentre_corrected"], float)[sel])
+    d_emit = d - vr * KMS_TO_KPC_PER_YR * dt                      # approaching (v_r < 0) -> farther then
+    shift = 1.0 / d_emit - 1.0 / d                                  # parallax change (mas)
+    post0 = P.DistancePosterior(plx[sel], eplx[sel], zp=0.0)
+    post1 = P.DistancePosterior(plx[sel] + shift, eplx[sel], zp=0.0)
+    out["effect_on_statistics"] = {}
+    for w in C.REACTION_WINDOWS_YR:
+        u0 = P.ellipsoid_union_prob(star, post0, C.EVENTS, w)
+        u1 = P.ellipsoid_union_prob(star, post1, C.EVENTS, w)
+        out["effect_on_statistics"][f"w{w:g}"] = {
+            "E_ell_contrib_before": float((m_s * u0).sum()), "E_ell_contrib_after": float((m_s * u1).sum()),
+            "E_joint_contrib_before": float((m_s * pr_s * u0).sum()), "E_joint_contrib_after": float((m_s * pr_s * u1).sum()),
+            "max_abs_dp_ell": float(np.max(np.abs(u1 - u0)))}
     v = list(out["events"].values())
     out["max_dtau_motion_yr"] = max(x["max_dtau_motion_yr"] for x in v)
     out["max_ratio_motion_to_event_spread"] = max(x["max_ratio_motion_to_event_spread"] for x in v)

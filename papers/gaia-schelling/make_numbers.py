@@ -119,10 +119,12 @@ def main(argv=None):
             if not tag:  # predictions do not depend on the velocity scenario
                 m.append(macro(f"Frame{nm}Pred", f(r["v_pred_kms"], 1)))
             m += [macro(f"Frame{nm}Diff{tag}", f(r["obs_minus_pred_kms"], 1)),
-                  macro(f"Frame{nm}Tol{tag}", f(r["tolerance_multiples"], 0))]
+                  macro(f"Frame{nm}Tol{tag}", f(r["tolerance_multiples"], 1))]
     # minimum exclusion across every localisation, horn and velocity scenario
-    mins = min(r["tolerance_multiples"] for fv in frame["fields"].values() for rows in fv["rows"].values() for r in rows)
-    m += [macro("FrameMinTolAll", f(mins, 0))]
+    # (the two inverted-channel versions; the original-order versions have their own macros)
+    mins = min(r["tolerance_multiples"] for fv in frame["fields"].values()
+               for k_, rows in fv["rows"].items() if k_ in ("mendez2025", "software_zero_point") for r in rows)
+    m += [macro("FrameMinTolAll", f(mins, 1))]
     # ---------------- LO reconstruction
     lo = frame["lo_reconstruction"]["fit"]
     lnames = {"barycentric_only": "Bary", "LSR_standard_20kms": "LsrStd", "LSR_Schoenrich2010": "LsrSch",
@@ -136,9 +138,9 @@ def main(argv=None):
           macro("LONRows", str(lo["n_rows"])), macro("LONUsed", str(lo["n_used"])),
           macro("LOExcludedRow", ", ".join(str(i + 1) for i in lo["excluded_rows"]))]
     rot = frame["lo_reconstruction"]["rotation_speed_fit"]
+    rv_ = frame["lo_reconstruction"]["diagnostics"]["rotation_speed"]["baseline"]
     m += [macro("LORotBest", f(rot["best_theta_kms"], 0)), macro("LORotRms", f(rot["best_rms_khz"], 2)),
-          macro("LORotLo", f(rot["theta_range_rms_within_20pct"][0], 0)),
-          macro("LORotHi", f(rot["theta_range_rms_within_20pct"][1], 0)),
+          macro("LORotLo", f(rv_["ci68"][0], 1)), macro("LORotHi", f(rv_["ci68"][1], 1)),
           macro("LORotZero", f(rot["best_f2LOc_mhz"], 3)),
           macro("QuantRms", f(1000 / np.sqrt(12) / 1000, 2))]
     # ---------------- Wow! field census and joint test
@@ -204,6 +206,7 @@ def main(argv=None):
     m += [macro("FluxMendez", f(C.FLUX_SCENARIOS_JY["mendez2025_lower_bound"], 0)),
           macro("FluxPhl", f(C.FLUX_SCENARIOS_JY["phl2026_outreach"], 0)),
           macro("DecHalf", f(C.DEC_HALF_WIDTH_ARCMIN, 0)), macro("BeamRa", f(C.BEAM_FWHM_RA_ARCMIN, 0)),
+          macro("BeamDec", f(C.BEAM_FWHM_DEC_ARCMIN, 0)),
           macro("QueryRa", f(2 * C.QUERY_HALF_RA_ARCMIN, 0)), macro("QueryDec", f(2 * C.QUERY_HALF_DEC_ARCMIN, 0)),
           macro("WinOne", f(C.REACTION_WINDOWS_YR[0], 0)), macro("WinTen", f(C.REACTION_WINDOWS_YR[1], 0)),
           macro("EdsdL", f(C.EDSD_L_KPC, 2)), macro("NCtlDesign", str(C.CONTROL["n_fields"])),
@@ -240,10 +243,177 @@ def main(argv=None):
     m += [macro("SurvNInBox", str(rvs["total_in_query_boxes"]) if rvs else PENDING),
           macro("SurvNNew", str(rvs["total_without_gaia_rv"]) if rvs else PENDING),
           macro("SurvDate", rvs["query_date_utc"][:10] if rvs else PENDING)]
+    m += revision_macros(frame, wow, ctl, inj, wf, stars)
     (OUT / "numbers.tex").write_text("".join(m), encoding="utf-8")
+    check_consistency(wow, stars, inj)
     write_tables(wf)
     write_injection_table(inj)
     print("wrote", OUT / "numbers.tex", "with", len(m) - 1, "macros")
+
+
+VTAG = {"mendez2025": "", "software_zero_point": "Soft", "ehman1997": "Ehman", "kraus1994": "Kraus"}
+VSUF = {"mendez2025": "", "software_zero_point": "__software_zero_point", "ehman1997": "__ehman1997",
+        "kraus1994": "__kraus1994"}
+
+
+def revision_macros(frame, wow, ctl, inj, wf, stars) -> list[str]:
+    """Numbers added in the referee revision (frequency versions, diagnostics, variants)."""
+    m = []
+    lo = frame["lo_reconstruction"]
+    dg = lo["diagnostics"]
+    ex = dg["excluded"][0]
+    m += [macro("LOExcludedValue", f(ex["printed_mhz"], 3)), macro("LOExcludedPrev", f(ex["previous_mhz"], 3)),
+          macro("LOExcludedNext", f(ex["next_mhz"], 3)), macro("LOExcludedUTC", ex["utc"][11:19]),
+          macro("LOAllGsrRms", f(dg["frames_all_rows"]["GSR_IAU1964_250"]["rms_khz"], 2)),
+          macro("LOAllBaryRms", f(dg["frames_all_rows"]["barycentric_only"]["rms_khz"], 2)),
+          macro("LOAllLsrRms", f(dg["frames_all_rows"]["LSR_Schoenrich2010"]["rms_khz"], 2)),
+          macro("LORobustGsrMad", f(dg["frames_robust"]["GSR_IAU1964_250"]["median_abs_resid_khz"], 2)),
+          macro("LORobustBaryMad", f(dg["frames_robust"]["barycentric_only"]["median_abs_resid_khz"], 2)),
+          macro("LOGsrSixtyFourChi", f(dg["gsr1964_chi2_per_dof"], 1)),
+          macro("LOGsrSixtyFourResidSlope", f(dg["gsr1964_resid_slope_khz_per_h"], 1))]
+    rs = dg["rotation_speed"]
+    m += [macro("LORotChi", f(rs["baseline"]["chi2_per_dof"], 2)),
+          macro("LORotLoNinetyFive", f(rs["baseline"]["ci95"][0], 1)), macro("LORotHiNinetyFive", f(rs["baseline"]["ci95"][1], 1)),
+          macro("LORotNoSsm", f(rs["no_solar_motion"]["best_theta_kms"], 0)),
+          macro("LORotNoSsmChi", f(rs["no_solar_motion"]["chi2_per_dof"], 2)),
+          macro("LORotEquinox", f(rs["pointing_equinox_of_date"]["best_theta_kms"], 0)),
+          macro("LORotApexFifty", f(rs["ssm_apex_B1950"]["best_theta_kms"], 0)),
+          macro("LORotAllRows", f(rs["with_excluded_row"]["best_theta_kms"], 0)),
+          macro("LORotNoDiurnal", f(rs["no_diurnal_term"]["best_theta_kms"], 0))]
+    from research.gaia_dr4 import lo_frame as LO
+    for k, tag in (("mendez2025", "Mendez"), ("software_zero_point", "Soft"), ("ehman1997", "Ehman"), ("kraus1994", "Kraus")):
+        v = LO.FREQUENCY_VERSIONS[k]
+        m += [macro(f"Zp{tag}", f(v["f2loc"], 1)), macro(f"Order{tag}", "inverted" if v["inverted"] else "original")]
+        if v["published_mhz"] is not None:
+            m.append(macro(f"FreqPub{tag}", f"{v['published_mhz']:g}"))
+    fv = lo["frequency_versions"]
+    for k, tag in (("ehman1997", "Ehman"), ("kraus1994", "Kraus")):
+        m += [macro(f"VelSky{tag}", f(fv[k]["f_sky_mhz"], 4)), macro(f"VelTopo{tag}", f(fv[k]["v_topo_kms"], 1)),
+              macro(f"VelHelio{tag}", f(fv[k]["v_helio_kms"], 1))]
+    # frame test per velocity version: minimum over localisations and horns, and each frame at the primary position
+    names = {"earth_targeted_topocentric": "Earth", "lsr_schoenrich2010": "Lsr",
+             "galactic_rest_astropy_v4": "Gal", "cmb_planck2018": "Cmb"}
+    fld = frame["fields"][f"{C.PRIMARY_LOCALISATION}_pos"]
+    for k in ("ehman1997", "kraus1994"):
+        tag = VTAG[k]
+        for r in fld["rows"][k]:
+            m.append(macro(f"Frame{names[r['frame']]}Tol{tag}", f(r["tolerance_multiples"], 1)))
+    for k, tag in VTAG.items():
+        mins = min(r["tolerance_multiples"] for fvv in frame["fields"].values() for r in fvv["rows"][k])
+        best = min(fld["rows"][k], key=lambda r: r["tolerance_multiples"])
+        m += [macro(f"FrameMinTol{tag or 'Mendez'}", f(mins, 1)),
+              macro(f"FrameClosest{tag or 'Mendez'}", {"Earth": "Earth-targeted", "Lsr": "local standard of rest",
+                                                       "Gal": "Galactic rest", "Cmb": "CMB rest"}[names[best["frame"]]])]
+    # Gaia joint test per velocity version (beam), with control p-values
+    sb = wow["summary"]["beam"]
+    for k, tag in VTAG.items():
+        if not tag or tag == "Soft":
+            continue
+        for key, nm in (("E_rv_barycentre_corrected", "ERv"), ("E_joint_barycentre_corrected_w1", "EJointOne"),
+                        ("E_joint_barycentre_corrected_w10", "EJointTen"), ("max_joint_barycentre_corrected_w10", "MaxJointTen")):
+            kk = key + VSUF[k]
+            r = ctl["metrics"].get(f"beam:{kk}") if ctl else None
+            m += [macro(f"{nm}Beam{tag}", g(sb[kk])), macro(f"{nm}Beam{tag}CtlMed", g(r["control_median"]) if r else PENDING),
+                  macro(f"{nm}Beam{tag}P", f(r["p_value_ge"], 2) if r else PENDING)]
+    # the Cas A ellipsoid star flagged by the referee, under every velocity version
+    sid = np.asarray(stars["source_id"]).astype(np.int64)
+    j = np.flatnonzero(sid == 6765984508218291712)
+    if j.size:
+        j = int(j[0])
+        pe = float(stars["p_ell_any_w10"][j]); mbj = float(stars["m_beam"][j])
+        m += [macro("CasStarRv", f(float(stars["radial_velocity"][j]), 1)),
+              macro("CasStarRvErr", f(float(stars["radial_velocity_error"][j]), 1)),
+              macro("CasStarPell", f(pe, 2)), macro("CasStarW", f(mbj, 2))]
+        for k, tag in VTAG.items():
+            pr = float(np.nan_to_num(stars["p_rv_barycentre_corrected" + VSUF[k]][j]))
+            m += [macro(f"CasStarPrv{tag or 'Mendez'}", g(pr, 2)), macro(f"CasStarJoint{tag or 'Mendez'}", g(mbj * pr * pe, 2))]
+    # Wow!-field sensitivity variants: union vs independent product, parallax treatments, RV classes, beam shape
+    for w, wn in ((1, "One"), (10, "Ten")):
+        for tag, nm in (("indep", "Indep"), ("plx_none", "PlxNone"), ("plx_dr4_bias_syst", "PlxSyst")):
+            m += [macro(f"EJoint{wn}Beam{nm}", g(sb.get(f"E_joint_barycentre_corrected_w{w}__{tag}"))),
+                  macro(f"EEll{wn}Beam{nm}", g(sb.get(f"E_ell_w{w}__{tag}"))),
+                  macro(f"MaxJoint{wn}Beam{nm}", g(sb.get(f"max_joint_barycentre_corrected_w{w}__{tag}")))]
+        kk = f"E_joint_barycentre_corrected_w{w}__rvclean"
+        r = ctl["metrics"].get(f"beam:{kk}") if ctl else None
+        m += [macro(f"EJoint{wn}BeamRvClean", g(sb[kk])), macro(f"EJoint{wn}BeamRvCleanP", f(r["p_value_ge"], 2) if r else PENDING)]
+        sg = wow["summary"].get("beam_gdec", {})
+        kk = f"E_joint_barycentre_corrected_w{w}"
+        r = ctl["metrics"].get(f"beam_gdec:{kk}") if ctl else None
+        m += [macro(f"EJoint{wn}Gdec", g(sg.get(kk))), macro(f"EJoint{wn}GdecP", f(r["p_value_ge"], 2) if r else PENDING)]
+    m += [macro("NEffGdec", thou(wow["summary"]["beam_gdec"]["n_eff"])),
+          macro("NRvSingle", thou(sb["n_eff_rv_single"])), macro("NRvSystemic", g(sb["n_eff_rv_systemic"], 2)),
+          macro("NRvVariable", g(sb["n_eff_rv_rv_variable"], 2)),
+          macro("RvFracBeam", f(100 * sb["n_eff_with_rv"] / sb["n_eff"], 1))]
+    # control-field calibration: longitude-matched subsets and zero inflation
+    if ctl:
+        m += [macro("CtlNLocal", str(ctl["subset_sizes"]["l_4_to_20"])), macro("CtlNPos", str(ctl["subset_sizes"]["l_positive"])),
+              macro("WowLField", f(ctl["wow_l_deg"], 1))]
+        for key, nm in (("beam:E_joint_barycentre_corrected_w1", "EJointOneBeam"),
+                        ("beam:E_joint_barycentre_corrected_w10", "EJointTenBeam"),
+                        ("beam:E_ell_w10", "EEllTenBeam"), ("beam:E_rv_barycentre_corrected", "ERvBeam"),
+                        ("beam:max_joint_barycentre_corrected_w10", "MaxJointTenBeam"),
+                        ("mendez2025_loc:E_joint_barycentre_corrected_w1", "EJointOneLoc")):
+            m += [macro(f"{nm}PLocal", f(ctl["subsets"]["l_4_to_20"][key]["p_value_ge"], 2)),
+                  macro(f"{nm}PPos", f(ctl["subsets"]["l_positive"][key]["p_value_ge"], 2))]
+        z = ctl["metrics"]["mendez2025_loc:E_joint_barycentre_corrected_w1"]
+        m += [macro("EJointOneLocZeroFrac", f(100 * z["frac_controls_below_1e-8"], 0))]
+        prim = ctl["metrics"]["beam:E_joint_barycentre_corrected_w1"]["p_value_ge"]
+        m += [macro("PPrimary", f(prim, 2))]
+    else:
+        m += [macro(n_, PENDING) for n_ in ("CtlNLocal", "CtlNPos", "WowLField", "EJointOneLocZeroFrac", "PPrimary")]
+        m += [macro(f"{nm}{sfx}", PENDING) for nm in ("EJointOneBeam", "EJointTenBeam", "EEllTenBeam", "ERvBeam",
+                                                       "MaxJointTenBeam", "EJointOneLoc") for sfx in ("PLocal", "PPos")]
+    # injection threshold checks and recovery by precision
+    if not inj:
+        m += [macro(f"{a_}{wn}{qn}", PENDING) for a_ in ("InjFarSplit", "InjEffLo", "InjEffHi")
+              for wn in ("One", "Ten") for qn in ("Five", "One")]
+        m += [macro(f"Inj{nm}{lh}{wn}", PENDING) for nm in ("Snr", "Erv") for lh in ("Low", "High") for wn in ("One", "Ten")]
+    if inj:
+        tc = inj["threshold_checks"]
+        for w, wn in (("w1", "One"), ("w10", "Ten")):
+            for q, qn in (("p95", "Five"), ("p99", "One")):
+                r = tc[w][q]
+                m += [macro(f"InjFarSplit{wn}{qn}", f(100 * r["split_half_far_mean"], 1)),
+                      macro(f"InjEffLo{wn}{qn}", f(100 * r["efficiency_ci95_threshold"][0], 0)),
+                      macro(f"InjEffHi{wn}{qn}", f(100 * r["efficiency_ci95_threshold"][1], 0))]
+            bp = inj["by_precision"][w]
+            for nm, key in (("Snr", "parallax_snr"), ("Erv", "rv_error_kms")):
+                lo_, hi_ = bp[key][0], bp[key][-1]
+                m += [macro(f"Inj{nm}Low{wn}", f(100 * lo_["efficiency"], 0)), macro(f"Inj{nm}High{wn}", f(100 * hi_["efficiency"], 0))]
+    # geometric checks
+    gp = wf / "wow" / "geometry_checks.json"
+    if gp.exists():
+        gc = json.loads(gp.read_text())
+        m += [macro("GeoMaxDtau", g(gc["max_dtau_motion_yr"], 2)), macro("GeoMaxRatio", g(gc["max_ratio_motion_to_event_spread"], 2)),
+              macro("GeoPerArcmin", g(gc["max_dtau_per_arcmin_yr"], 2)), macro("GeoNStars", str(gc["n_stars"])),
+              macro("DopplerDiff", g(gc["doppler_convention_difference_kms"], 2)),
+              macro("GeoMaxDp", g(max(v["max_abs_dp_ell"] for v in gc["effect_on_statistics"].values()), 2)),
+              macro("GeoJointBefore", g(gc["effect_on_statistics"]["w1"]["E_joint_contrib_before"], 3)),
+              macro("GeoJointAfter", g(gc["effect_on_statistics"]["w1"]["E_joint_contrib_after"], 3))]
+    return m
+
+
+def check_consistency(wow, stars, inj):
+    """Automated assertions requested in review."""
+    for e in C.EVENTS:  # no zero or missing distance uncertainties in the supernova table
+        d = e["dist"]
+        assert d[0] == "uniform" or (d[1] > 0 and d[2] > 0), e["name"]
+        assert e["t_err"] > 0, e["name"]
+    for c in stars.colnames:  # every probability column lies in [0, 1]
+        if c.startswith(("p_rv_", "p_ell_")):
+            v = np.asarray(stars[c], float)
+            v = v[np.isfinite(v)]
+            assert np.all((v >= -1e-12) & (v <= 1 + 1e-12)), c
+    mb = np.asarray(stars["m_beam"], float)
+    has = np.isfinite(np.asarray(stars["radial_velocity"], float))
+    sb = wow["summary"]["beam"]
+    assert abs(mb.sum() - sb["n_eff"]) < 1e-6 * max(1, sb["n_eff"])          # weighted counts
+    assert abs(mb[has].sum() - sb["n_eff_with_rv"]) < 1e-6 * max(1, sb["n_eff"])
+    assert len(stars) == wow["n_stars"]
+    if inj:  # completeness-weighted recovery cannot exceed conditional recovery
+        for w in inj["windows"].values():
+            for q in ("p95", "p99"):
+                assert w[q]["efficiency_times_rv_completeness"] <= w[q]["efficiency"] + 1e-12
 
 
 def write_tables(wf: Path):

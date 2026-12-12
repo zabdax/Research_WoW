@@ -302,3 +302,9 @@ def test_lo_diagnostics_excluded_row_and_robustness():
     assert best.startswith("GSR")                          # ranking unchanged with every row kept
     assert d["rotation_speed"]["baseline"]["chi2_per_dof"] < 1.5   # consistent with 1-kHz rounding
 
+
+
+def test_velocity_unit_conversion_in_geometry_checks():
+    from research.gaia_dr4 import geometry_checks as G
+    # 1 km/s for 1 Myr is 1.0227 pc
+    assert 1e6 * G.KMS_TO_KPC_PER_YR * 1e3 == pytest.approx(1.0227, rel=1e-3)

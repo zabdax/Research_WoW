@@ -114,40 +114,51 @@ def fig_controls(out: Path, wow: dict, ctl: list[dict], summ: dict) -> None:
     plt.close(fig)
 
 
+YELLOW = "#f2a600"
+VLABEL = {"mendez2025": "M\u00e9ndez 2025", "software_zero_point": "software zero point",
+          "ehman1997": "Ehman 1997", "kraus1994": "Kraus 1994"}
+
+
 def fig_rv(out: Path, stars_csv: Path) -> None:
     from astropy.table import Table
     t = Table.read(str(stars_csv), format="ascii.csv")
-    rv = np.asarray(t["radial_velocity"], float)
-    m = np.asarray(t["m_beam"], float)
-    sel = np.isfinite(rv) & (m > 0.5)
-    dpc = np.asarray(t["d_med_kpc"], float)[sel] * 1e3
-    rv = rv[sel]
-    pell = np.asarray(t["p_ell_any_w10"], float)[sel]
-    fig, a = plt.subplots(figsize=(COL, 2.6))
+    rv_all = np.asarray(t["radial_velocity"], float)
+    m_all = np.asarray(t["m_beam"], float)
+    d_all = np.asarray(t["d_med_kpc"], float) * 1e3
+    pe_all = np.asarray(t["p_ell_any_w10"], float)
+    snr_all = np.asarray(t["parallax_over_error"], float)
+    sel = np.isfinite(rv_all) & (m_all > 0.5)
+    dpc, rv = d_all[sel], rv_all[sel]
+    fig, a = plt.subplots(figsize=(COL, 2.9))
     tol, orb = C.RV_TOLERANCES["barycentre_corrected"], C.RV_TOLERANCES["planet_orbit_uncorrected"]
-    v1, v2 = C.VELOCITY_SCENARIOS["mendez2025"], C.VELOCITY_SCENARIOS["software_zero_point"]
+    v1 = C.VELOCITY_SCENARIOS[C.PRIMARY_VELOCITY]
     a.axhspan(v1 - orb, v1 + orb, color=GRID, lw=0, zorder=0)
-    a.axhspan(v1 - tol, v1 + tol, color=BLUE, alpha=0.85, lw=0, zorder=1)
-    a.axhspan(v2 - tol, v2 + tol, color=ORANGE, alpha=0.85, lw=0, zorder=1)
-    a.scatter(dpc, rv, s=5, c=INK2, lw=0, alpha=0.6, zorder=2)
-    hi = pell > 0.5
-    a.scatter(dpc[hi], rv[hi], s=14, facecolor=AQUA, edgecolor="white", lw=0.6, zorder=3)
+    cols = dict(zip(C.VELOCITY_SCENARIOS, (BLUE, ORANGE, AQUA, YELLOW)))
+    for k, v in C.VELOCITY_SCENARIOS.items():
+        a.axhspan(v - tol, v + tol, color=cols[k], alpha=0.9, lw=0, zorder=1)
+    a.scatter(dpc, rv, s=5, c=INK2, lw=0, alpha=0.55, zorder=2)
+    # the Table 5 stars: precise parallax, on an ellipsoid (10 yr), any beam weight above 0.05
+    hi = np.isfinite(rv_all) & (m_all > 0.05) & (snr_all > 20) & (pe_all > 0.5)
+    a.scatter(d_all[hi], rv_all[hi], s=22, marker="D", facecolor="white", edgecolor=INK, lw=0.9, zorder=4)
+    for n_, i in enumerate(np.flatnonzero(hi)[np.argsort(rv_all[hi])[::-1]]):
+        up = n_ % 2 == 0
+        a.annotate(f"w={m_all[i]:.2f}", (d_all[i], rv_all[i]), xytext=(4, 5 if up else -5), textcoords="offset points",
+                   fontsize=5.5, color=INK, va="bottom" if up else "top",
+                   bbox=dict(fc="white", ec="none", pad=0.2, alpha=0.85), zorder=6)
     a.set_xscale("log")
+    vs = np.array(list(C.VELOCITY_SCENARIOS.values()))
     lo_y, hi_y = np.percentile(rv, [1, 99])
     pad = 0.15 * (hi_y - lo_y)
-    lo_y, hi_y = min(lo_y, v2 - orb) - pad, max(hi_y, v1 + orb) + pad
+    lo_y, hi_y = min(lo_y, vs.min() - tol, v1 - orb) - pad, max(hi_y, vs.max() + tol, v1 + orb) + pad
     a.set_ylim(lo_y, hi_y)
     n_off = int(np.sum((rv < lo_y) | (rv > hi_y)))
     a.text(0.99, 0.02, f"{n_off} of {rv.size} stars off scale", transform=a.transAxes,
            ha="right", va="bottom", fontsize=6, color=INK2)
-    xr = a.get_xlim()[1]
-    a.text(xr, v1 + tol, ("%.1f km s$^{-1}$" % v1).replace("-", "\u2212", 1), color=INK, fontsize=6.5, ha="right", va="bottom")
-    a.text(xr, v2 - tol, ("%.1f km s$^{-1}$" % v2).replace("-", "\u2212", 1), color=INK, fontsize=6.5, ha="right", va="top")
-    a.text(a.get_xlim()[0] * 1.05, v1 + orb, "orbital-motion tolerance", color=INK2, fontsize=6, va="bottom")
-    if hi.any():
-        i = int(np.argmax(np.where(hi, dpc, -1)))
-        a.annotate(r"$P_{\rm ell}>0.5$", (dpc[i], rv[i]), xytext=(6, 6), textcoords="offset points",
-                   fontsize=6.5, color=INK)
+    x1 = a.get_xlim()[1] / 1.06
+    for k, v in C.VELOCITY_SCENARIOS.items():
+        lab = ("%s, %.1f" % (VLABEL[k], v)).replace("-", "\u2212", 1)
+        a.text(x1, v + tol, lab, color=INK, fontsize=5.5, va="bottom", ha="right",
+               bbox=dict(fc="white", ec="none", pad=0.3, alpha=0.8), zorder=5)
     a.set_xlabel("Distance (pc)")
     a.set_ylabel("Gaia DR4 radial velocity (km s$^{-1}$)")
     fig.savefig(out)
