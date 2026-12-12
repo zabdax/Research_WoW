@@ -120,6 +120,18 @@ class DistancePosterior:
             out[i] = np.interp(d[i], _RGRID, self.cdf[j], left=0.0, right=1.0)
         return out
 
+    def ppf(self, q: np.ndarray) -> np.ndarray:
+        """Distance quantiles (shape n_star x len(q)) of each posterior."""
+        q = np.asarray(q, float)
+        out = np.empty((self.plx.size, q.size))
+        h = self.hi
+        if h.any():  # F(d) = Phi((plx - 1/d)/sig)  =>  1/d = plx - sig * Phi^-1(F)
+            inv = self.plx[h, None] - self.sig[h, None] * norm.ppf(q)[None, :]
+            out[h] = 1.0 / np.maximum(inv, 1e-9)
+        for j, i in enumerate(self.lo_idx):
+            out[i] = np.interp(q, self.cdf[j], _RGRID)
+        return out
+
     def median(self) -> np.ndarray:
         med = np.empty(self.plx.size)
         med[self.hi] = 1.0 / self.plx[self.hi]
@@ -161,6 +173,56 @@ def ellipsoid_match_prob_exact(star: SkyCoord, post: DistancePosterior, event: d
     d_med = post.median()[:, None]
     t_cross_med = np.median(t_e) + ellipsoid_delay_years(d_med, np.median(D), c)[:, 0]
     return np.clip(p.mean(axis=1), 0, 1), t_cross_med
+
+
+def ellipsoid_union_prob(star: SkyCoord, post: DistancePosterior, events: list[dict], window_yr: float,
+                         t_arrival: float = C.EVENT_YEAR, n_ev: int = 512, seed: int = C.RNG_SEED + 7,
+                         block: int = 100) -> np.ndarray:
+    """P(the star matches at least one event | its parallax), with ONE shared stellar distance.
+
+    P = int [1 - prod_i (1 - q_i(d))] p(d) dd,  q_i(d) = fraction of event-i draws (distance, date)
+    whose arrival-window distance interval contains d. Event uncertainties are independent across
+    events (different objects, independent measurements); the stellar distance is common to all.
+    The integrand is a step function of d with breaks at the interval ends, so the integral is exact:
+    sum over segments of (integrand on the segment) x (posterior mass of the segment).
+    Event i uses the generator seed + i, as joint.star_probabilities does for the per-event
+    probabilities, so the marginals of this calculation equal those probabilities.
+    """
+    n, k = len(star), len(events)
+    los, his = [], []
+    for i_ev, ev in enumerate(events):
+        rng = np.random.default_rng(seed + i_ev)  # independent draws per event
+        evc = SkyCoord(ev["ra"], ev["dec"])
+        c = np.cos(star.separation(evc).rad)[:, None]
+        D = sample_event_distance(ev["dist"], n_ev, rng)[None, :]
+        t_e = ev["t_earth"] + ev["t_err"] * rng.standard_normal(n_ev)[None, :]
+        tau_hi = t_arrival - t_e
+        tau_lo = np.maximum(tau_hi - window_yr, 0.0)
+        valid = np.broadcast_to(tau_hi > 0, (n, n_ev))
+        d_hi = np.broadcast_to(ellipsoid_distance_for_delay(np.maximum(tau_hi, 0), D, c), (n, n_ev)).copy()
+        d_lo = np.broadcast_to(ellipsoid_distance_for_delay(tau_lo, D, c), (n, n_ev)).copy()
+        d_lo[~valid] = 0.0   # empty interval
+        d_hi[~valid] = 0.0
+        los.append(d_lo)
+        his.append(d_hi)
+    pts = np.concatenate(los + his, axis=1)                          # (n, 2 k n_ev)
+    ev_id = np.tile(np.repeat(np.arange(k), n_ev), 2)
+    sign = np.concatenate([np.ones(k * n_ev), -np.ones(k * n_ev)])
+    order = np.argsort(pts, axis=1, kind="stable")
+    pts_s = np.take_along_axis(pts, order, axis=1)
+    F = post.cdf_at(pts_s)                                          # posterior CDF at every break
+    out = np.empty(n)
+    for b0 in range(0, n, block):
+        sl = slice(b0, min(n, b0 + block))
+        o = order[sl]
+        inc = np.zeros(o.shape + (k,))
+        rows = np.arange(o.shape[0])[:, None]
+        np.add.at(inc, (rows, np.arange(o.shape[1])[None, :], ev_id[o]), sign[o])
+        q = np.cumsum(inc, axis=1) / n_ev                           # coverage just after each break
+        U = 1.0 - np.prod(1.0 - np.clip(q, 0, 1), axis=2)
+        w = np.diff(F[sl], axis=1)
+        out[sl] = np.sum(U[:, :-1] * w, axis=1)
+    return np.clip(out, 0.0, 1.0)
 
 
 def sample_event_distance(dist, n: int, rng) -> np.ndarray:

@@ -26,9 +26,47 @@ def _vsuffix(scenario: str) -> str:
     return "" if scenario == C.PRIMARY_VELOCITY else "__" + scenario
 
 
+def _col(t: Table, name: str, default=np.nan) -> np.ndarray:
+    return np.asarray(t[name], float) if name in t.colnames else np.full(len(t), default)
+
+
+def rv_classes(t: Table) -> np.ndarray:
+    """0 = no RV; 1 = single-star RV; 2 = systemic RV from a binary orbit (DR4 has_systemic_rv);
+    3 = RV-variable without a systemic solution (Katz et al. 2023 criterion): probable unresolved
+    binary whose catalogue RV need not be the centre-of-mass velocity."""
+    rv = _col(t, "radial_velocity")
+    cls = np.where(np.isfinite(rv), 1, 0)
+    if "has_systemic_rv" in t.colnames:
+        sysrv = np.array([str(v).strip().lower() in ("true", "1") for v in t["has_systemic_rv"]])
+        cls[(cls == 1) & sysrv] = 2
+    pv, gof, ntr = _col(t, "rv_chisq_pvalue"), _col(t, "rv_renormalised_gof"), _col(t, "rv_nb_transits")
+    var = ((pv <= C.RV_VARIABLE["chisq_pvalue_max"]) & (gof > C.RV_VARIABLE["gof_min"])
+           & (ntr >= C.RV_VARIABLE["min_transits"]))
+    cls[(cls == 1) & var] = 3
+    return cls
+
+
+def corrected_parallax(t: Table, treatment: str = C.PRIMARY_PARALLAX) -> tuple[np.ndarray, np.ndarray]:
+    """(parallax, error) under a parallax treatment (config.PARALLAX_TREATMENTS)."""
+    plx = np.asarray(t["parallax"], float) - C.PARALLAX_ZERO_POINT_MAS
+    eplx = np.asarray(t["parallax_error"], float)
+    if treatment == "none":
+        return plx, eplx
+    bias = np.nan_to_num(_col(t, "tentative_parallax_bias", 0.0))  # no model -> no correction
+    if treatment == "dr4_bias":
+        return plx - bias, eplx
+    if treatment == "dr4_bias_syst":
+        return plx - bias, np.hypot(eplx, bias)
+    raise ValueError(treatment)
+
+
 def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk: int = 1000,
-                       method: str = "exact") -> dict:
-    """Per-star match probabilities. Returns dict of arrays aligned with t."""
+                       method: str = "exact", parallax: str = C.PRIMARY_PARALLAX,
+                       variants: bool = False) -> dict:
+    """Per-star match probabilities. Returns dict of arrays aligned with t.
+
+    variants=True (Wow! field) also gives the event union under the other parallax treatments and
+    the earlier independent-events approximation, for the sensitivity comparison."""
     n = len(t)
     rng = np.random.default_rng(seed)
     res = {}
@@ -36,9 +74,16 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
         for vs, vt in C.VELOCITY_SCENARIOS.items():
             res["p_rv_" + k + _vsuffix(vs)] = P.rv_match_prob(t["radial_velocity"], t["radial_velocity_error"],
                                                               tol, v_target=vt)
-    plx = np.asarray(t["parallax"], float)
-    eplx = np.asarray(t["parallax_error"], float)
+    res["rv_class"] = rv_classes(t)
+    plx, eplx = corrected_parallax(t, parallax)
     ok = np.isfinite(plx) & np.isfinite(eplx)
+    for w in C.REACTION_WINDOWS_YR:
+        res[f"p_ell_any_w{w:g}"] = np.full(n, np.nan)
+        if variants:
+            res[f"p_ell_indep_w{w:g}"] = np.full(n, np.nan)
+            for tr in C.PARALLAX_TREATMENTS:
+                if tr != parallax:
+                    res[f"p_ell_any_w{w:g}__plx_{tr}"] = np.full(n, np.nan)
     d_med = np.full(n, np.nan)
     for ev in C.EVENTS:
         for w in C.REACTION_WINDOWS_YR:
@@ -49,14 +94,27 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
         ii = idx[s:s + chunk]
         sc = SkyCoord(np.asarray(t["ra"])[ii] * u.deg, np.asarray(t["dec"])[ii] * u.deg)
         if method == "exact":  # closed-form distance interval; only event uncertainties sampled
-            post = P.DistancePosterior(plx[ii], eplx[ii])
+            post = P.DistancePosterior(plx[ii], eplx[ii], zp=0.0)
             d_med[ii] = post.median()
-            for ev in C.EVENTS:
+            for i_ev, ev in enumerate(C.EVENTS):
                 for w in C.REACTION_WINDOWS_YR:
                     p, tc = P.ellipsoid_match_prob_exact(sc, post, ev, w, n_ev=n_mc,
-                                                         rng=np.random.default_rng(seed + 7))
+                                                         rng=np.random.default_rng(seed + 7 + i_ev))
                     res[f"p_ell_{ev['name']}_w{w:g}"][ii] = p
                 res[f"tcross_{ev['name']}"][ii] = tc
+            # one shared stellar distance for all six events (union, not a product of marginals)
+            for w in C.REACTION_WINDOWS_YR:
+                res[f"p_ell_any_w{w:g}"][ii] = P.ellipsoid_union_prob(sc, post, C.EVENTS, w, n_ev=n_mc,
+                                                                     seed=seed + 7)
+            if variants:
+                for tr in C.PARALLAX_TREATMENTS:
+                    if tr == parallax:
+                        continue
+                    p2, e2 = corrected_parallax(t[ii], tr)
+                    post2 = P.DistancePosterior(p2, e2, zp=0.0)
+                    for w in C.REACTION_WINDOWS_YR:
+                        res[f"p_ell_any_w{w:g}__plx_{tr}"][ii] = P.ellipsoid_union_prob(
+                            sc, post2, C.EVENTS, w, n_ev=n_mc, seed=seed + 7)
         else:  # brute-force Monte Carlo, kept as an independent cross-check
             d = P.sample_distances(plx[ii], eplx[ii], n=n_mc, rng=rng)
             d_med[ii] = np.median(d, axis=1)
@@ -68,7 +126,11 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
     res["d_med_kpc"] = d_med
     for w in C.REACTION_WINDOWS_YR:
         ps = np.vstack([np.nan_to_num(res[f"p_ell_{e['name']}_w{w:g}"]) for e in C.EVENTS])
-        res[f"p_ell_any_w{w:g}"] = np.where(ok, 1 - np.prod(1 - ps, axis=0), np.nan)
+        indep = np.where(ok, 1 - np.prod(1 - ps, axis=0), np.nan)
+        if method != "exact":  # the Monte Carlo cross-check keeps the earlier approximation
+            res[f"p_ell_any_w{w:g}"] = indep
+        if variants:
+            res[f"p_ell_indep_w{w:g}"] = indep
     for k, f in C.FLUX_SCENARIOS_JY.items():
         res[f"eirp_min_W_{k}"] = P.min_eirp_w(d_med, f)
     return res
@@ -94,13 +156,33 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
             for vs in C.VELOCITY_SCENARIOS:
                 sx = _vsuffix(vs)
                 s[f"E_rv_{k}{sx}"] = float((m * np.nan_to_num(probs["p_rv_" + k + sx])).sum())
+        # radial-velocity classes, and the joint test without probable unresolved binaries
+        cls = np.asarray(probs["rv_class"])
+        for c_, nm in ((1, "single"), (2, "systemic"), (3, "rv_variable")):
+            s[f"n_eff_rv_{nm}"] = float(m[cls == c_].sum())
+        clean = cls != 3
+        pr = np.nan_to_num(probs["p_rv_barycentre_corrected"]) * clean
+        s["E_rv_barycentre_corrected__rvclean"] = float((m * pr).sum())
+        for w in C.REACTION_WINDOWS_YR:
+            pe = np.nan_to_num(probs[f"p_ell_any_w{w:g}"])
+            s[f"E_joint_barycentre_corrected_w{w:g}__rvclean"] = float((m * pr * pe).sum())
+            s[f"max_joint_barycentre_corrected_w{w:g}__rvclean"] = float((m * pr * pe).max()) if len(m) else 0.0
+            # sensitivity variants (Wow! field only): parallax treatments, independent-events union
+            pr0 = np.nan_to_num(probs["p_rv_barycentre_corrected"])
+            for key in [k_ for k_ in probs if k_.startswith(f"p_ell_any_w{w:g}__plx_")] + \
+                       ([f"p_ell_indep_w{w:g}"] if f"p_ell_indep_w{w:g}" in probs else []):
+                tag = key.split("__")[1] if "__" in key else "indep"
+                pv = np.nan_to_num(probs[key])
+                s[f"E_ell_w{w:g}__{tag}"] = float((m * pv).sum())
+                s[f"E_joint_barycentre_corrected_w{w:g}__{tag}"] = float((m * pr0 * pv).sum())
+                s[f"max_joint_barycentre_corrected_w{w:g}__{tag}"] = float((m * pr0 * pv).max()) if len(m) else 0.0
         s["primary_window"] = w_primary
         out[scheme] = s
     return out
 
 
 def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str, tuple[SkyCoord, str, float]]],
-            n_mc: int = 512, method: str = "exact") -> tuple[Table, dict]:
+            n_mc: int = 512, method: str = "exact", variants: bool = False) -> tuple[Table, dict]:
     """horn_tables: {'pos': Table, 'neg': Table}.
     centres_by_scheme: {scheme: {horn: (centre, kind, ra_err_s)}}.
     Returns merged star table (with probabilities and weights) and summary."""
@@ -112,7 +194,7 @@ def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str
     from astropy.table import vstack
     t = vstack(merged, metadata_conflicts="silent")
     # a star can fall in both query boxes only if boxes overlap (they do not); keep unique ids anyway
-    probs = star_probabilities(t, n_mc=n_mc, method=method)
+    probs = star_probabilities(t, n_mc=n_mc, method=method, variants=variants)
     for k, v in probs.items():
         t[k] = v
     weights = {}

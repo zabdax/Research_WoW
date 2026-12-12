@@ -17,6 +17,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
+import astropy.units as u
 
 from . import config as C
 from . import fields as F
@@ -41,7 +42,9 @@ def cmd_frames(a):
                 "rows": {vs: P.frame_table(c, v_obs=v) for vs, v in C.VELOCITY_SCENARIOS.items()}}
     # 1977 second-LO reconstruction from the printout (tracking frame + zero point)
     out["lo_reconstruction"] = {"fit": LF.fit_all(), "rotation_speed_fit": LF.fit_rotation_speed(),
-                                "wow_velocity": {str(z): LF.wow_velocity(z) for z in (120.1, 120.0)}}
+                                "wow_velocity": {str(z): LF.wow_velocity(z) for z in (120.1, 120.0)},
+                                "frequency_versions": LF.frequency_versions(),
+                                "diagnostics": LF.diagnostics()}
     J.write_json(out, Path(a.out) / "frame_test.json")
     for vs in C.VELOCITY_SCENARIOS:
         print("velocity scenario:", vs, C.VELOCITY_SCENARIOS[vs])
@@ -115,6 +118,7 @@ def wow_schemes():
         schemes[f"{ver}_loc"] = {h: (cs[h], "loc", v["ra_err_s"]) for h in cs}
     cs = F.horn_centres(C.PRIMARY_LOCALISATION)
     schemes["beam"] = {h: (cs[h], "beam", 0.0) for h in cs}
+    schemes["beam_gdec"] = {h: (cs[h], "beam_gdec", 0.0) for h in cs}
     return schemes
 
 
@@ -122,7 +126,7 @@ def cmd_wow_analyse(a):
     C.EVENTS[:] = C.events_variant(a.events)  # in place, so every module sees the variant
     qc = F.query_centres()
     tabs = {h: load_box(Path(a.inp) / f"wow_{h}.csv", qc[h]) for h in ("pos", "neg")}
-    t, summ = J.analyse(tabs, wow_schemes(), n_mc=a.n_mc)
+    t, summ = J.analyse(tabs, wow_schemes(), n_mc=a.n_mc, variants=True)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t.write(str(out / "wow_stars.csv"), format="ascii.csv", overwrite=True)
@@ -145,7 +149,8 @@ def _one_control(f, out: Path, n_mc: int, keep_raw: bool, exo_ids: set | None = 
                      for h in ("pos", "neg")}
             tabs = {h: load_box(paths[h].result(), f[h]) for h in ("pos", "neg")}
         schemes = {"primary_loc": {h: (f[h], "loc", err_s) for h in ("pos", "neg")},
-                   "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")}}
+                   "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")},
+                   "beam_gdec": {h: (f[h], "beam_gdec", 0.0) for h in ("pos", "neg")}}
         t, summ = J.analyse(tabs, schemes, n_mc=n_mc)
         cand = J.candidates(t)
         if len(cand):
@@ -203,18 +208,37 @@ def cmd_summarize(a):
             recs += [json.loads(l) for l in Path(fn).read_text().splitlines() if l.strip()]
     good = [r for r in recs if "summary" in r]
     report = {"n_controls": len(good), "n_failed": len(recs) - len(good), "metrics": {}}
-    pairs = [("mendez2025_loc", "primary_loc"), ("beam", "beam")]
+    pairs = [("mendez2025_loc", "primary_loc"), ("beam", "beam"), ("beam_gdec", "beam_gdec")]
+    # longitude-matched subsets of the same control fields (review): the joint statistic depends on
+    # the angle to each supernova and on Galactic rotation, both of which vary with longitude
+    wl = float(F.wow_centre().galactic.l.wrap_at(180 * u.deg).deg)
+    lon = np.array([((r["l"] + 180) % 360) - 180 for r in good])
+    subsets = {"all": np.ones(len(good), bool), "l_4_to_20": (lon >= 4) & (lon <= 20), "l_positive": lon > 0}
+    report["wow_l_deg"] = wl
+    report["subset_sizes"] = {k: int(v.sum()) for k, v in subsets.items()}
+    report["subsets"] = {k: {} for k in subsets if k != "all"}
     for wscheme, cscheme in pairs:
         for key, val in wow[wscheme].items():
             if not isinstance(val, (int, float)):
                 continue
-            ctl = np.array([r["summary"][cscheme][key] for r in good])
+            vals = [r["summary"].get(cscheme, {}).get(key) for r in good]
+            if any(v is None for v in vals):  # metric computed for the Wow! field only
+                continue
+            ctl = np.array(vals, float)
             if ctl.size == 0:
                 continue
             report["metrics"][f"{wscheme}:{key}"] = {
                 "wow": val, "control_median": float(np.median(ctl)),
                 "control_p95": float(np.percentile(ctl, 95)),
-                "p_value_ge": float((1 + np.sum(ctl >= val)) / (1 + ctl.size))}
+                "p_value_ge": float((1 + np.sum(ctl >= val)) / (1 + ctl.size)),
+                "frac_controls_below_1e-8": float(np.mean(ctl < 1e-8))}
+            for sname, sel in subsets.items():
+                if sname == "all" or not sel.any():
+                    continue
+                cs = ctl[sel]
+                report["subsets"][sname][f"{wscheme}:{key}"] = {
+                    "control_median": float(np.median(cs)), "control_p95": float(np.percentile(cs, 95)),
+                    "p_value_ge": float((1 + np.sum(cs >= val)) / (1 + cs.size))}
     wow_rec = json.loads((Path(a.wow) / "wow_summary.json").read_text())
     if "anomalies" in wow_rec:
         ga = [r for r in good if "anomalies" in r]
@@ -232,6 +256,12 @@ def cmd_summarize(a):
     for k, v in report["metrics"].items():
         if "E_joint" in k or "E_ell" in k or "E_rv" in k or k.startswith("anomaly:"):
             print(f"{k:55s} wow={v['wow']:.3g} ctl_med={v['control_median']:.3g} p={v['p_value_ge']:.3f}")
+
+
+def cmd_geometry(a):
+    from . import geometry_checks as G
+    r = G.run(a.stars, a.out)
+    print(json.dumps({k: v for k, v in r.items() if k != "events"}, indent=1))
 
 
 def cmd_inject(a):
@@ -265,6 +295,8 @@ def main(argv=None):
     s = sp.add_parser("summarize"); s.add_argument("--wow", default="results/gaia_dr4/wow")
     s.add_argument("--controls", nargs="+", default=["results/gaia_dr4/controls"])
     s.add_argument("--out", default="results/gaia_dr4"); s.set_defaults(fn=cmd_summarize)
+    s = sp.add_parser("geometry"); s.add_argument("--stars", default="results/gaia_dr4/wow/wow_stars.csv")
+    s.add_argument("--out", default="results/gaia_dr4/wow"); s.set_defaults(fn=cmd_geometry)
     s = sp.add_parser("inject"); s.add_argument("--stars", default="results/gaia_dr4/wow/wow_stars.csv")
     s.add_argument("--controls", default="results/gaia_dr4/controls")
     s.add_argument("--out", default="results/gaia_dr4/injection")

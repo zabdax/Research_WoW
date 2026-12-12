@@ -10,7 +10,9 @@ from . import config as C
 COLUMNS = ("source_id, ra, dec, l, b, parallax, parallax_error, parallax_over_error, pmra, pmdec, "
            "ruwe, phot_g_mean_mag, bp_rp, radial_velocity, radial_velocity_error, rv_nb_transits, "
            "distance_gspphot, teff, logg, mh, ag, phot_variable_flag, classprob_dsc_combmod_star, "
-           "tentative_parallax_bias")
+           "tentative_parallax_bias, radial_velocity_origin, has_systemic_rv, rv_renormalised_gof")
+# from gaiadr4.all_source_rvs (left join): the constancy test used for RV-variable stars
+RVS_COLUMNS = ("rv_chisq_pvalue",)
 
 
 def horn_centres(version: str = C.PRIMARY_LOCALISATION) -> dict[str, SkyCoord]:
@@ -36,7 +38,9 @@ def box_adql(centre: SkyCoord, table: str = "gaiadr4.gaia_source",
     aborted under load; CIRCLE uses the index. The box cut is applied locally (in_box).
     """
     r = float(np.hypot(half_ra_arcmin, half_dec_arcmin)) / 60 * 1.01
-    return (f"SELECT {COLUMNS} FROM {table} WHERE 1=CONTAINS(POINT('ICRS', ra, dec), "
+    cols = ", ".join("g." + c.strip() for c in COLUMNS.split(",")) + ", " + ", ".join("r." + c for c in RVS_COLUMNS)
+    return (f"SELECT {cols} FROM {table} AS g LEFT JOIN gaiadr4.all_source_rvs AS r "
+            f"ON g.source_id = r.source_id WHERE 1=CONTAINS(POINT('ICRS', g.ra, g.dec), "
             f"CIRCLE('ICRS', {centre.ra.deg:.6f}, {centre.dec.deg:.6f}, {r:.6f}))")
 
 
@@ -52,6 +56,8 @@ def membership_weight(ra_deg, dec_deg, centre: SkyCoord, kind: str, ra_err_s: fl
 
     kind='loc'  : Gaussian in RA with the stated localisation error, top-hat in Dec (+/-20').
     kind='beam' : Gaussian in RA with the Big Ear beam (FWHM 8'), top-hat in Dec (conservative).
+    kind='beam_gdec': Gaussian in RA (FWHM 8') and Gaussian in Dec (FWHM 40'), a sensitivity variant;
+                  no measured two-dimensional Big Ear pattern is published.
     """
     ra = np.asarray(ra_deg, float)
     dec = np.asarray(dec_deg, float)
@@ -59,10 +65,12 @@ def membership_weight(ra_deg, dec_deg, centre: SkyCoord, kind: str, ra_err_s: fl
     ddec = (dec - centre.dec.deg) * 60
     if kind == "loc":
         sig = ra_err_s * 15 * np.cos(centre.dec.rad) / 60  # arcmin
-    elif kind == "beam":
+    elif kind in ("beam", "beam_gdec"):
         sig = C.BEAM_FWHM_RA_ARCMIN / 2.3548
     else:
         raise ValueError(kind)
+    if kind == "beam_gdec":
+        return np.exp(-0.5 * (dra / sig) ** 2 - 0.5 * (ddec / (C.BEAM_FWHM_DEC_ARCMIN / 2.3548)) ** 2)
     return np.exp(-0.5 * (dra / sig) ** 2) * (np.abs(ddec) <= C.DEC_HALF_WIDTH_ARCMIN)
 
 

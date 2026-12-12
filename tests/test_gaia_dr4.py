@@ -67,7 +67,8 @@ def test_membership_weight_shapes():
 
 def test_box_adql_uses_spatial_index():
     q = F.box_adql(F.query_centres()["pos"])
-    assert "CONTAINS(POINT('ICRS', ra, dec), CIRCLE(" in q and "gaiadr4.gaia_source" in q
+    assert "CONTAINS(POINT('ICRS', g.ra, g.dec), CIRCLE(" in q and "gaiadr4.gaia_source" in q
+    assert "LEFT JOIN gaiadr4.all_source_rvs" in q and "r.rv_chisq_pvalue" in q
 
 
 def test_control_fields_deterministic_and_away_from_wow():
@@ -206,3 +207,98 @@ def test_injected_senders_sit_on_their_ellipsoid_at_the_signal_velocity():
     assert np.all(np.asarray(inj["lag_yr"]) <= np.asarray(inj["window"]))
     v = np.asarray(inj["radial_velocity"])
     assert abs(np.mean(v) - C.VELOCITY_SCENARIOS[C.PRIMARY_VELOCITY]) < 1.0
+
+
+def test_velocity_scenarios_match_printout_and_published_frequencies():
+    from research.gaia_dr4 import lo_frame as LO
+    fv = LO.frequency_versions()
+    for k, v in fv.items():
+        tol = C.V_HELIO_ERR if k == "mendez2025" else 0.01   # the adopted record keeps the published -84
+        assert C.VELOCITY_SCENARIOS[k] == pytest.approx(v["v_helio_kms"], abs=tol)
+        if v["published_mhz"] is not None:  # Kraus 1994, Ehman 1997, Mendez 2025 reproduced
+            assert v["f_sky_mhz"] == pytest.approx(v["published_mhz"], abs=6e-4)
+
+
+def _toy_stars(n=40, seed=3):
+    rng = np.random.default_rng(seed)
+    ra = 291.26 + rng.uniform(-0.1, 0.1, n)
+    dec = -26.95 + rng.uniform(-0.3, 0.3, n)
+    plx = rng.uniform(0.3, 12.0, n)
+    err = plx * rng.uniform(0.01, 0.4, n)
+    return SkyCoord(ra * u.deg, dec * u.deg), plx, err
+
+
+def test_union_bounds_and_single_event_identity():
+    sc, plx, err = _toy_stars()
+    post = P.DistancePosterior(plx, err, zp=0.0)
+    for w in C.REACTION_WINDOWS_YR:
+        marg = []
+        for i, ev in enumerate(C.EVENTS):
+            ex, _ = P.ellipsoid_match_prob_exact(sc, post, ev, w, n_ev=256, rng=np.random.default_rng(100 + i))
+            one = P.ellipsoid_union_prob(sc, post, [ev], w, n_ev=256, seed=100 + i)
+            assert np.allclose(ex, one, atol=1e-12)
+            marg.append(ex)
+        marg = np.array(marg)
+        un = P.ellipsoid_union_prob(sc, post, C.EVENTS, w, n_ev=256, seed=100)
+        assert np.all(un >= marg.max(axis=0) - 1e-12) and np.all(un <= marg.sum(axis=0) + 1e-12)
+
+
+def test_union_matches_brute_force_shared_distance_monte_carlo():
+    # independent check: one distance draw per star shared by all six events, event draws independent
+    sc, plx, err = _toy_stars(n=12, seed=5)
+    hi = plx / err > P.HIGH_SNR
+    sc, plx, err = sc[hi], plx[hi], err[hi]        # Gaussian-parallax stars: simple to sample exactly
+    post = P.DistancePosterior(plx, err, zp=0.0)
+    w, n_ev, n_d = 10.0, 128, 20000
+    un = P.ellipsoid_union_prob(sc, post, C.EVENTS, w, n_ev=n_ev, seed=7)
+    rng = np.random.default_rng(11)
+    d = 1.0 / (plx[:, None] + err[:, None] * rng.standard_normal((plx.size, n_d)))
+    hit_any = np.zeros_like(d, bool)
+    for i, ev in enumerate(C.EVENTS):
+        r2 = np.random.default_rng(7 + i)
+        D = P.sample_event_distance(ev["dist"], n_ev, r2)
+        t_e = ev["t_earth"] + ev["t_err"] * r2.standard_normal(n_ev)
+        c = np.cos(sc.separation(SkyCoord(ev["ra"], ev["dec"])).rad)
+        k = rng.integers(0, n_ev, d.shape)            # an independent event draw for every sample
+        tau = P.ellipsoid_delay_years(d, D[k], c[:, None])
+        lag = C.EVENT_YEAR - (t_e[k] + tau)
+        hit_any |= (lag >= 0) & (lag <= w)
+    mc = hit_any.mean(axis=1)
+    assert np.allclose(un, mc, atol=0.02)
+
+
+def test_parallax_treatments_follow_dr4_sign_convention():
+    t = Table({"parallax": [2.0, 5.0], "parallax_error": [0.1, 0.2], "tentative_parallax_bias": [-0.05, np.nan]})
+    p0, e0 = J.corrected_parallax(t, "none")
+    p1, e1 = J.corrected_parallax(t, "dr4_bias")
+    p2, e2 = J.corrected_parallax(t, "dr4_bias_syst")
+    assert p1[0] == pytest.approx(2.05) and p1[1] == pytest.approx(5.0)   # bias = measured - true
+    assert np.allclose(e1, e0) and e2[0] == pytest.approx(np.hypot(0.1, 0.05)) and e2[1] == pytest.approx(0.2)
+
+
+def test_rv_classes():
+    t = Table({"radial_velocity": [np.nan, 10.0, 10.0, 10.0, 10.0],
+               "has_systemic_rv": ["false", "false", "true", "false", "false"],
+               "rv_chisq_pvalue": [np.nan, 0.5, 0.001, 0.001, 0.001],
+               "rv_renormalised_gof": [np.nan, 1.0, 9.0, 9.0, 9.0],
+               "rv_nb_transits": [0, 20, 20, 20, 5]})
+    assert list(J.rv_classes(t)) == [0, 1, 2, 3, 1]
+
+
+def test_gaussian_dec_beam_variant():
+    c = F.horn_centres("mendez2025")["pos"]
+    w0 = F.membership_weight([c.ra.deg], [c.dec.deg], c, "beam_gdec", 0.0)[0]
+    w_half = F.membership_weight([c.ra.deg], [c.dec.deg + C.BEAM_FWHM_DEC_ARCMIN / 120], c, "beam_gdec", 0.0)[0]
+    assert w0 == pytest.approx(1.0) and w_half == pytest.approx(0.5, abs=1e-3)
+
+
+def test_lo_diagnostics_excluded_row_and_robustness():
+    from research.gaia_dr4 import lo_frame as LO
+    d = LO.diagnostics(grid=np.arange(200.0, 320.01, 1.0))
+    ex = d["excluded"]
+    assert len(ex) == 1 and ex[0]["row"] == 14
+    assert ex[0]["printed_mhz"] < min(ex[0]["previous_mhz"], ex[0]["next_mhz"])
+    best = min(d["frames_all_rows"], key=lambda k: d["frames_all_rows"][k]["rms_khz"])
+    assert best.startswith("GSR")                          # ranking unchanged with every row kept
+    assert d["rotation_speed"]["baseline"]["chi2_per_dof"] < 1.5   # consistent with 1-kHz rounding
+

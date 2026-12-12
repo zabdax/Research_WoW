@@ -172,17 +172,18 @@ WOW_CHANNEL = 2
 CHANNEL_MHZ = 0.010
 
 
-def wow_velocity(f2loc_mhz: float, coord_icrs: SkyCoord | None = None) -> dict:
+def wow_velocity(f2loc_mhz: float, coord_icrs: SkyCoord | None = None, inverted: bool = True) -> dict:
     """Sky frequency and heliocentric radial velocity (radio convention) of the Wow! channel.
 
-    f_c = (f_2LO - f_2LOc) + f0 ;  f_n = f_c + (25.5 - n) * 10 kHz   (Méndez et al. 2025)
+    f_c = (f_2LO - f_2LOc) + f0 ;  f_n = f_c + (25.5 - n) * 10 kHz   (Méndez et al. 2025, inverted
+    channel order); f_n = f_c + (n - 25.5) * 10 kHz for the original (non-inverted) order.
     v_topo = c (f0 - f_n) / f0 ;  v_helio = v_topo + barycentric correction (Big Ear, event time).
     """
     d = load()
     f0 = d["f0_mhz"]
     f2lo = float(d["lo_mhz"][PEAK_ROW])
     f_c = (f2lo - f2loc_mhz) + f0
-    f_n = f_c + (25.5 - WOW_CHANNEL) * CHANNEL_MHZ
+    f_n = f_c + ((25.5 - WOW_CHANNEL) if inverted else (WOW_CHANNEL - 25.5)) * CHANNEL_MHZ
     v_topo = C_KMS * (f0 - f_n) / f0
     t = Time(d["mjd_utc"][PEAK_ROW], format="mjd", scale="utc")
     if coord_icrs is None:
@@ -191,4 +192,135 @@ def wow_velocity(f2loc_mhz: float, coord_icrs: SkyCoord | None = None) -> dict:
                                                   location=d["location"]).to(u.km / u.s).value
     return {"f2LO_printed_mhz": f2lo, "f2LOc_mhz": f2loc_mhz, "f_sky_mhz": f_n,
             "v_topo_kms": v_topo, "barycentric_correction_kms": float(vcorr),
-            "v_helio_kms": v_topo + float(vcorr), "event_utc": t.isot}
+            "v_helio_kms": v_topo + float(vcorr), "event_utc": t.isot, "inverted_channels": inverted}
+
+
+# --------------------------------------------------------------------------------------------
+# Published frequency versions, all derived from the same printed 2nd LO value.
+# They differ only in the zero point f_2LOc and in the channel order (Méndez et al. 2025, Sec. VII):
+#   Kraus 1994: 1420.3556 MHz  = software zero point 120.0 MHz, original channel order
+#   Ehman 1997: 1420.4556 MHz  = Kraus + 0.1 MHz first-LO correction (zero point 119.9 MHz), original order
+#   Méndez 2025: 1420.726 MHz  = zero point 120.1 MHz, inverted channel order
+# The printout fixes f_2LO and the tracking; it cannot fix the zero point or the channel order.
+# --------------------------------------------------------------------------------------------
+FREQUENCY_VERSIONS = {
+    "mendez2025": {"f2loc": 120.1, "inverted": True, "published_mhz": 1420.726},
+    "software_zero_point": {"f2loc": 120.0, "inverted": True, "published_mhz": None},
+    "ehman1997": {"f2loc": 119.9, "inverted": False, "published_mhz": 1420.4556},
+    "kraus1994": {"f2loc": 120.0, "inverted": False, "published_mhz": 1420.3556},
+}
+
+
+def frequency_versions(coord_icrs: SkyCoord | None = None) -> dict:
+    out = {}
+    for k, v in FREQUENCY_VERSIONS.items():
+        r = wow_velocity(v["f2loc"], coord_icrs, inverted=v["inverted"])
+        r["published_mhz"] = v["published_mhz"]
+        out[k] = r
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# Diagnostics of the tracking fit requested in review: the excluded row, robustness, a likelihood
+# interval for the rotation speed, and historical computing conventions.
+# --------------------------------------------------------------------------------------------
+SIGMA_QUANT_KHZ = 1 / np.sqrt(12)   # rounding of the printed values to 1 kHz
+
+
+def _keep_mask(lo):
+    med = np.convolve(lo, np.ones(3) / 3, mode="same")
+    keep = np.abs(lo - med) < 0.003
+    keep[[0, -1]] = True
+    return keep
+
+
+def _earth_term(d, geocentric: bool = False):
+    t = Time(d["mjd_utc"], format="mjd", scale="utc")
+    point = SkyCoord(ra=d["ra1950_h"] * 15 * u.deg, dec=d["dec1950_d"] * u.deg,
+                     frame=FK4(equinox="B1950", obstime=t)).icrs
+    loc = EarthLocation.from_geocentric(0 * u.m, 0 * u.m, 0 * u.m) if geocentric else d["location"]
+    return point, point.radial_velocity_correction(kind="barycentric", obstime=t, location=loc).to(u.km / u.s).value
+
+
+def _fit(lo, shape_mhz, keep):
+    z = float(np.mean(lo[keep] - shape_mhz[keep]))
+    r = (lo - z - shape_mhz) * 1e3
+    return z, r
+
+
+def _rotation_profile(d, keep, ngal, earth, base, grid):
+    chi2, rms = [], []
+    for th in grid:
+        shape = d["f0_mhz"] * (earth + ngal @ (base + np.array([0, th, 0]))) / C_KMS
+        _, r = _fit(d["lo_mhz"], shape, keep)
+        chi2.append(float(np.sum((r[keep] / SIGMA_QUANT_KHZ) ** 2)))
+        rms.append(float(np.sqrt(np.mean(r[keep] ** 2))))
+    chi2, rms = np.array(chi2), np.array(rms)
+    i = int(np.argmin(chi2))
+    j = int(np.argmin(np.abs(grid - 250.0)))  # the IAU 1964 value, for comparison
+    out = {"best_theta_kms": float(grid[i]), "best_rms_khz": float(rms[i]),
+           "chi2_per_dof": float(chi2[i] / (keep.sum() - 2)),
+           "rms_at_250_khz": float(rms[j]), "chi2_per_dof_at_250": float(chi2[j] / (keep.sum() - 1))}
+    for lab, dchi in (("ci68", 1.0), ("ci95", 3.84)):
+        ok = chi2 <= chi2[i] + dchi
+        out[lab] = [float(grid[ok].min()), float(grid[ok].max())]
+    # rescaled interval: inflate sigma so that chi2/dof = 1 (allows unmodelled systematics)
+    s = max(1.0, chi2[i] / (keep.sum() - 2))
+    ok = chi2 <= chi2[i] + s * 1.0
+    out["ci68_rescaled"] = [float(grid[ok].min()), float(grid[ok].max())]
+    return out
+
+
+def diagnostics(grid=np.arange(150.0, 350.01, 0.25)) -> dict:
+    from scipy.optimize import least_squares
+    d = load()
+    lo = d["lo_mhz"]
+    keep = _keep_mask(lo)
+    excl = np.flatnonzero(~keep)
+    t = Time(d["mjd_utc"], format="mjd", scale="utc")
+    out = {"excluded": [{"row": int(i + 1), "utc": t[i].isot, "printed_mhz": float(lo[i]),
+                         "previous_mhz": float(lo[i - 1]), "next_mhz": float(lo[i + 1])} for i in excl]}
+    point, earth = _earth_term(d)
+    ngal = np.array(point.galactic.cartesian.xyz).T
+    ssm = _standard_solar_motion()
+    hrs = (d["mjd_utc"] - d["mjd_utc"][0]) * 24
+    # every convention with and without the excluded row, plus a robust (soft-L1) fit
+    allrows = np.ones(lo.size, bool)
+    out["frames_all_rows"] = {}
+    out["frames_robust"] = {}
+    for name, (v, _) in candidate_frames().items():
+        shape = d["f0_mhz"] * (earth + ngal @ v) / C_KMS
+        _, r = _fit(lo, shape, allrows)
+        out["frames_all_rows"][name] = {"rms_khz": float(np.sqrt(np.mean(r ** 2))),
+                                        "slope_model_khz_per_h": float(np.polyfit(hrs, shape * 1e3, 1)[0])}
+        res = least_squares(lambda z: (lo - z[0] - shape) * 1e3, x0=[np.mean(lo - shape)], loss="soft_l1",
+                            f_scale=SIGMA_QUANT_KHZ)
+        rr = (lo - res.x[0] - shape) * 1e3
+        out["frames_robust"][name] = {"f2LOc_mhz": float(res.x[0]), "median_abs_resid_khz": float(np.median(np.abs(rr))),
+                                      "rms_inliers_khz": float(np.sqrt(np.mean(rr[keep] ** 2)))}
+    out["slope_printed_all_rows_khz_per_h"] = float(np.polyfit(hrs, lo * 1e3, 1)[0])
+    shape64 = d["f0_mhz"] * (earth + ngal @ (ssm + np.array([0, 250.0, 0]))) / C_KMS
+    _, r64 = _fit(lo, shape64, keep)
+    out["gsr1964_chi2_per_dof"] = float(np.sum((r64[keep] / SIGMA_QUANT_KHZ) ** 2) / (keep.sum() - 1))
+    out["gsr1964_max_abs_resid_khz"] = float(np.max(np.abs(r64[keep])))
+    out["gsr1964_resid_slope_khz_per_h"] = float(np.polyfit(hrs[keep], r64[keep], 1)[0])
+    # rotation speed: likelihood (quantisation-only noise), and under historical conventions
+    variants = {}
+    variants["baseline"] = _rotation_profile(d, keep, ngal, earth, ssm, grid)
+    variants["with_excluded_row"] = _rotation_profile(d, allrows, ngal, earth, ssm, grid)
+    _, earth_geo = _earth_term(d, geocentric=True)
+    variants["no_diurnal_term"] = _rotation_profile(d, keep, ngal, earth_geo, ssm, grid)
+    # pointing taken as coordinates of date but treated as B1950 (no precession applied)
+    pt_date = SkyCoord(ra=d["ra1950_h"] * 15 * u.deg, dec=d["dec1950_d"] * u.deg,
+                       frame=FK4(equinox=Time(d["mjd_utc"][0], format="mjd"), obstime=t))
+    ng_date = np.array(pt_date.galactic.cartesian.xyz).T
+    variants["pointing_equinox_of_date"] = _rotation_profile(d, keep, ng_date, earth, ssm, grid)
+    # standard solar motion apex taken in B1950 instead of B1900 coordinates
+    apex50 = SkyCoord(ra=270 * u.deg, dec=30 * u.deg, frame=FK4(equinox="B1950")).galactic
+    ssm50 = _galactic_vector(20.0, apex50.l.deg, apex50.b.deg)
+    variants["ssm_apex_B1950"] = _rotation_profile(d, keep, ngal, earth, ssm50, grid)
+    # a pure rotation vector without any solar-motion term
+    variants["no_solar_motion"] = _rotation_profile(d, keep, ngal, earth, np.zeros(3), grid)
+    out["rotation_speed"] = variants
+    return out
+

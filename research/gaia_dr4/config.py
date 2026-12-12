@@ -25,7 +25,13 @@ BANDWIDTH_HZ = CHANNEL_HZ             # instrumental channel, not a physical wid
 #  - "software_zero_point": 120.0 MHz, the software setting Méndez report for the same period and the
 #    value our fit to the printed LO drift recovers (lo_frame.fit_all); applies if the 0.1 MHz
 #    hardware step does not. Sensitivity case only.
-VELOCITY_SCENARIOS = {"mendez2025": -84.0, "software_zero_point": -105.52}
+#  - "ehman1997", "kraus1994": the two earlier published frequencies (1420.4556 and 1420.3556 MHz),
+#    which use the original (non-inverted) channel order; lo_frame.frequency_versions derives both
+#    from the same printed 2nd LO (zero points 119.9 and 120.0 MHz). Sensitivity cases requested in
+#    review, because the channel-order inversion of Méndez et al. is not independently verifiable.
+# tests/test_gaia_dr4.py checks every value against lo_frame to 0.01 km/s.
+VELOCITY_SCENARIOS = {"mendez2025": -84.0, "software_zero_point": -105.52,
+                      "ehman1997": -27.43, "kraus1994": -6.32}
 PRIMARY_VELOCITY = "mendez2025"
 V_HELIO_OBS = VELOCITY_SCENARIOS[PRIMARY_VELOCITY]
 V_HELIO_ERR = 1.0                     # km/s, Méndez et al. 2025 Table 4
@@ -43,6 +49,11 @@ RV_TOLERANCES = {
 # rotation term depends on it at the < 1 m/s level, so sea level is used.
 BIG_EAR = {"lat_deg": 40.2567, "lon_deg": -83.0336, "height_m": 0.0}
 
+# Radial-velocity quality (Gaia DR3 criterion of Katz et al. 2023, A&A 674, A5, Sec. 6): a star
+# whose epoch RVs are inconsistent with a constant (rv_chisq_pvalue <= 0.01, rv_renormalised_gof > 4,
+# rv_nb_transits >= 10) is a probable unresolved binary; its mean RV need not be the systemic one.
+RV_VARIABLE = {"chisq_pvalue_max": 0.01, "gof_min": 4.0, "min_transits": 10}
+
 # ANALYSIS PARAMETERS (choices, not measurements). Each is reported as a stated scenario:
 # reaction windows, query box sizes, control-field ranges and EDSD length scale below.
 
@@ -52,6 +63,8 @@ BIG_EAR = {"lat_deg": 40.2567, "lon_deg": -83.0336, "height_m": 0.0}
 DEC_CENTRE = "-26d57m00s"
 DEC_HALF_WIDTH_ARCMIN = 20.0           # +/- 20' (declination fan-beam extent)
 BEAM_FWHM_RA_ARCMIN = 8.0              # Big Ear RA beamwidth assumed by Mendez 2025
+BEAM_FWHM_DEC_ARCMIN = 40.0            # Big Ear Dec beamwidth near 1420 MHz (OSU Radio Observatory
+                                       # history, bigear.org); used only for the Gaussian-Dec beam variant
 LOCALISATIONS = {
     "ehman2017":  {"pos": "19h25m31s", "neg": "19h28m22s", "ra_err_s": 10.0,
                    "source": "Ehman 30th-anniversary report (J2000)"},
@@ -137,7 +150,16 @@ PRIMARY_REACTION_WINDOW_YR = 1.0
 # Distances from parallax: EDSD prior (Bailer-Jones 2015) with length scale L.
 # --------------------------------------------------------------------------
 EDSD_L_KPC = 1.35                       # Bailer-Jones 2015 / Astraatmadja & Bailer-Jones 2016 EDSD prior scale (analysis choice)
-PARALLAX_ZERO_POINT_MAS = 0.0          # sensitivity knob; DR4 zero point not yet adopted
+PARALLAX_ZERO_POINT_MAS = 0.0          # global offset, kept at zero: DR4 provides a per-source model
+# Per-source parallax treatments. DR4 defines bias = measured - true parallax and publishes a
+# tentative per-source model (tentative_parallax_bias; Lindegren et al. 2026, A&A,
+# doi:10.1051/0004-6361/202661211), so the corrected parallax is parallax - tentative_parallax_bias.
+#  none:            catalogue parallax (the original analysis)
+#  dr4_bias:        parallax - tentative_parallax_bias (primary)
+#  dr4_bias_syst:   as dr4_bias, with |tentative_parallax_bias| added in quadrature to the error,
+#                   i.e. the correction treated as uncertain at the level of its own size
+PARALLAX_TREATMENTS = ("none", "dr4_bias", "dr4_bias_syst")
+PRIMARY_PARALLAX = "dr4_bias"
 N_MC = 4000
 RNG_SEED = 19770815
 

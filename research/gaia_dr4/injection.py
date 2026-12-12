@@ -36,15 +36,46 @@ from . import joint as J
 KEY = "max_joint_barycentre_corrected_w{w:g}"
 
 
-def control_thresholds(controls_dir: str, quantiles=(95, 99)) -> dict:
+def control_values(controls_dir: str) -> dict:
     recs = []
     for fn in glob.glob(str(Path(controls_dir) / "**" / "controls_chunk*.jsonl"), recursive=True):
         recs += [json.loads(l) for l in Path(fn).read_text().splitlines() if l.strip()]
     good = [r for r in recs if "summary" in r]
-    out = {"n_controls": len(good)}
-    for w in C.REACTION_WINDOWS_YR:
-        v = np.array([r["summary"]["beam"][KEY.format(w=w)] for r in good], float)
-        out[f"w{w:g}"] = {f"p{q}": float(np.percentile(v, q)) for q in quantiles}
+    return {f"w{w:g}": np.array([r["summary"]["beam"][KEY.format(w=w)] for r in good], float)
+            for w in C.REACTION_WINDOWS_YR}
+
+
+def control_thresholds(controls_dir: str, quantiles=(95, 99)) -> dict:
+    vals = control_values(controls_dir)
+    out = {"n_controls": int(len(next(iter(vals.values()))))}
+    for w, v in vals.items():
+        out[w] = {f"p{q}": float(np.percentile(v, q)) for q in quantiles}
+    return out
+
+
+def threshold_checks(vals: dict, scores: dict, rng: np.random.Generator, n_boot: int = 1000) -> dict:
+    """Finite-sample checks of the control-set thresholds.
+    split-half: threshold from a random half of the controls, false-alarm rate on the other half.
+    bootstrap: resample the controls, recompute the threshold and the recovery of the injections."""
+    out = {}
+    for w, v in vals.items():
+        r = {}
+        for q in (95, 99):
+            far = []
+            for _ in range(200):
+                perm = rng.permutation(v.size)
+                a, b = v[perm[: v.size // 2]], v[perm[v.size // 2:]]
+                far.append(float(np.mean(b > np.percentile(a, q))))
+            boot_thr, boot_eff = [], []
+            for _ in range(n_boot):
+                tb = np.percentile(rng.choice(v, v.size, replace=True), q)
+                boot_thr.append(tb)
+                boot_eff.append(float(np.mean(scores[w] > tb)))
+            r[f"p{q}"] = {"nominal_far": 1 - q / 100, "split_half_far_mean": float(np.mean(far)),
+                          "split_half_far_range": [float(np.percentile(far, 2.5)), float(np.percentile(far, 97.5))],
+                          "threshold_ci95": [float(np.percentile(boot_thr, 2.5)), float(np.percentile(boot_thr, 97.5))],
+                          "efficiency_ci95_threshold": [float(np.percentile(boot_eff, 2.5)), float(np.percentile(boot_eff, 97.5))]}
+        out[w] = r
     return out
 
 
@@ -80,6 +111,9 @@ def plant(stars: Table, n_per: int, rng: np.random.Generator, pool: int = 20) ->
                 near = np.argsort(np.abs(np.log(t_d / d)))[:pool]
                 je = rng.choice(near)
                 s_plx = float(tpl["parallax_error"][je])
+                # the catalogue parallax carries the DR4 bias of a star like the template; the
+                # pipeline then removes it exactly as for real stars
+                bias = float(np.nan_to_num(tpl["tentative_parallax_bias"][je])) if "tentative_parallax_bias" in tpl.colnames else 0.0
                 s_rv = float(tpl["radial_velocity_error"][je])
                 v_true = v0 + verr * rng.standard_normal()
                 rows.append({
@@ -88,8 +122,9 @@ def plant(stars: Table, n_per: int, rng: np.random.Generator, pool: int = 20) ->
                     "d_true_kpc": d, "lag_yr": float(lag[k]),
                     "D_true_kpc": float(D[k]), "t_e_true": float(t_e[k]), "cos_theta": float(cos_all[j0]),
                     "template_d_kpc": float(t_d[je]),
-                    "parallax": 1.0 / d + C.PARALLAX_ZERO_POINT_MAS + s_plx * rng.standard_normal(),
-                    "parallax_error": s_plx,
+                    "parallax": 1.0 / d + C.PARALLAX_ZERO_POINT_MAS + bias + s_plx * rng.standard_normal(),
+                    "parallax_error": s_plx, "tentative_parallax_bias": bias,
+                    "phot_g_mean_mag": float(tpl["phot_g_mean_mag"][je]) if "phot_g_mean_mag" in tpl.colnames else np.nan,
                     "radial_velocity": v_true + s_rv * rng.standard_normal(),
                     "radial_velocity_error": s_rv})
     return Table(rows=rows)
@@ -124,6 +159,7 @@ def run(stars_csv: str, controls_dir: str, out_dir: str, n_per: int = 500, n_mc:
     stars = J.load_csv(Path(stars_csv))
     rng = np.random.default_rng(seed)
     thr = control_thresholds(controls_dir)
+    cvals = control_values(controls_dir)
     inj = plant(stars, n_per, rng)
     probs = J.star_probabilities(inj, n_mc=n_mc)
     m = np.asarray(inj["m_beam"], float)
@@ -158,6 +194,26 @@ def run(stars_csv: str, controls_dir: str, out_dir: str, n_per: int = 500, n_mc:
         wres["median_p_ell"] = float(np.median(pe[sel]))
         wres["median_beam_weight"] = float(np.median(m[sel]))
         res["windows"][f"w{w:g}"] = wres
+    # recovery by observational precision (terciles over all planted senders, 5% FAR)
+    snr = np.asarray(inj["parallax"], float) / np.asarray(inj["parallax_error"], float)
+    erv = np.asarray(inj["radial_velocity_error"], float)
+    res["by_precision"] = {}
+    for w in C.REACTION_WINDOWS_YR:
+        sel = np.asarray(inj["window"], float) == w
+        det = np.asarray(inj[f"det_p95_w{w:g}"], bool)
+        bp = {}
+        for name, x in (("parallax_snr", snr), ("rv_error_kms", erv)):
+            edges = np.percentile(x[sel], [0, 100 / 3, 200 / 3, 100])
+            rows = []
+            for lo, hi in zip(edges[:-1], edges[1:]):
+                s2 = sel & (x >= lo) & (x <= hi)
+                k2, n2 = int(det[s2].sum()), int(s2.sum())
+                rows.append({"range": [float(lo), float(hi)], "efficiency": k2 / max(n2, 1), "ci95": _wilson(k2, n2), "n": n2})
+            bp[name] = rows
+        res["by_precision"][f"w{w:g}"] = bp
+    scores = {f"w{w:g}": np.asarray(inj[f"score_w{w:g}"], float)[np.asarray(inj["window"], float) == w]
+              for w in C.REACTION_WINDOWS_YR}
+    res["threshold_checks"] = threshold_checks(cvals, scores, rng)
     d_ratio = np.abs(np.log(np.asarray(inj["template_d_kpc"], float) / np.asarray(inj["d_true_kpc"], float)))
     res["template_distance_mismatch_median_dex"] = float(np.median(d_ratio) / np.log(10))
     out = Path(out_dir)
