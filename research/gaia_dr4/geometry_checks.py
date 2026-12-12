@@ -37,7 +37,7 @@ def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: flo
         min_pell: float = 0.01) -> dict:
     t = J.load_csv(Path(stars_csv))
     m = np.asarray(t["m_beam"], float)
-    rv = np.asarray(t["radial_velocity"], float)
+    rv = J.effective_rv(t)[0]
     plx, eplx = J.corrected_parallax(t)
     pe = np.nan_to_num(np.asarray(t[f"p_ell_any_w{max(C.REACTION_WINDOWS_YR):g}"], float))
     # only stars that contribute to the ellipsoid statistic: for the others the timing is irrelevant
@@ -69,27 +69,43 @@ def run(stars_csv: str, out_dir: str, ref_epoch: float = 2017.5, min_weight: flo
         ratio = (dtau_radial + dtau_tangential) / np.maximum(sig_tau_event, 1e-12)
         out["events"][ev["name"]] = {
             "max_dtau_motion_yr": float(np.max(dtau_radial + dtau_tangential)),
+            "max_dtau_radial_yr": float(np.max(dtau_radial)),
+            "max_dtau_tangential_yr": float(np.max(dtau_tangential)),
             "median_dtau_motion_yr": float(np.median(dtau_radial + dtau_tangential)),
             "median_sigma_tau_from_event_distance_yr": float(np.median(sig_tau_event)),
             "max_ratio_motion_to_event_spread": float(np.max(ratio)),
             "max_dtau_per_arcmin_event_position_yr": float(np.max(g_th) * np.radians(1 / 60)),
         }
-    # effect on the statistics: recompute the union with the emission-epoch distance (radial motion)
+    # effect on the statistics: recompute the union (a) with the emission-epoch distance only
+    # (radial motion) and (b) with the star propagated in full -- emission-epoch distance AND
+    # direction moved by its proper motion back to the emission epoch. The primary analysis
+    # uses catalogue positions, so (b) is the validation of that approximation.
     m_s, pr_s = m[sel], np.nan_to_num(np.asarray(t["p_rv_barycentre_corrected"], float)[sel])
     d_emit = d - vr * KMS_TO_KPC_PER_YR * dt                      # approaching (v_r < 0) -> farther then
     shift = 1.0 / d_emit - 1.0 / d                                  # parallax change (mas)
     post0 = P.DistancePosterior(plx[sel], eplx[sel], zp=0.0)
     post1 = P.DistancePosterior(plx[sel] + shift, eplx[sel], zp=0.0)
+    pmra_s = np.asarray(t["pmra"], float)[sel]                     # Gaia pmra already includes cos(dec)
+    pmdec_s = np.asarray(t["pmdec"], float)[sel]                   # mas/yr
+    ra_emit = np.asarray(t["ra"], float)[sel] - pmra_s * dt / (3.6e6 * np.cos(star.dec.rad))
+    dec_emit = np.asarray(t["dec"], float)[sel] - pmdec_s * dt / 3.6e6
+    star_emit = SkyCoord(ra_emit * u.deg, dec_emit * u.deg)
     out["effect_on_statistics"] = {}
     for w in C.REACTION_WINDOWS_YR:
         u0 = P.ellipsoid_union_prob(star, post0, C.EVENTS, w)
         u1 = P.ellipsoid_union_prob(star, post1, C.EVENTS, w)
+        u2 = P.ellipsoid_union_prob(star_emit, post1, C.EVENTS, w)
         out["effect_on_statistics"][f"w{w:g}"] = {
             "E_ell_contrib_before": float((m_s * u0).sum()), "E_ell_contrib_after": float((m_s * u1).sum()),
+            "E_ell_contrib_after_full": float((m_s * u2).sum()),
             "E_joint_contrib_before": float((m_s * pr_s * u0).sum()), "E_joint_contrib_after": float((m_s * pr_s * u1).sum()),
-            "max_abs_dp_ell": float(np.max(np.abs(u1 - u0)))}
+            "E_joint_contrib_after_full": float((m_s * pr_s * u2).sum()),
+            "max_abs_dp_ell": float(np.max(np.abs(u1 - u0))),
+            "max_abs_dp_ell_full": float(np.max(np.abs(u2 - u0)))}
     v = list(out["events"].values())
     out["max_dtau_motion_yr"] = max(x["max_dtau_motion_yr"] for x in v)
+    out["max_dtau_radial_yr"] = max(x["max_dtau_radial_yr"] for x in v)
+    out["max_dtau_tangential_yr"] = max(x["max_dtau_tangential_yr"] for x in v)
     out["max_ratio_motion_to_event_spread"] = max(x["max_ratio_motion_to_event_spread"] for x in v)
     out["max_dtau_per_arcmin_yr"] = max(x["max_dtau_per_arcmin_event_position_yr"] for x in v)
     # Doppler convention: the signal velocity uses the radio definition c (f0 - f) / f0; Gaia RVs are

@@ -151,7 +151,9 @@ def _one_control(f, out: Path, n_mc: int, keep_raw: bool, exo_ids: set | None = 
         schemes = {"primary_loc": {h: (f[h], "loc", err_s) for h in ("pos", "neg")},
                    "beam": {h: (f[h], "beam", 0.0) for h in ("pos", "neg")},
                    "beam_gdec": {h: (f[h], "beam_gdec", 0.0) for h in ("pos", "neg")}}
-        t, summ = J.analyse(tabs, schemes, n_mc=n_mc)
+        # variants on every control field too, so each alternative treatment gets its own
+        # control calibration (variant unions on RV stars only: joint statistic identical)
+        t, summ = J.analyse(tabs, schemes, n_mc=n_mc, variants=True, variant_rv_only=True)
         cand = J.candidates(t)
         if len(cand):
             (out / "candidates").mkdir(exist_ok=True)

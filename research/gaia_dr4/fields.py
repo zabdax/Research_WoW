@@ -11,8 +11,9 @@ COLUMNS = ("source_id, ra, dec, l, b, parallax, parallax_error, parallax_over_er
            "ruwe, phot_g_mean_mag, bp_rp, radial_velocity, radial_velocity_error, rv_nb_transits, "
            "distance_gspphot, teff, logg, mh, ag, phot_variable_flag, classprob_dsc_combmod_star, "
            "tentative_parallax_bias, radial_velocity_origin, has_systemic_rv, rv_renormalised_gof")
-# from gaiadr4.all_source_rvs (left join): the constancy test used for RV-variable stars
-RVS_COLUMNS = ("rv_chisq_pvalue",)
+# from gaiadr4.all_source_rvs (left join): the constancy test used for RV-variable stars, and
+# the explicit systemic velocity (used wherever has_systemic_rv; see joint.effective_rv)
+RVS_COLUMNS = ("rv_chisq_pvalue", "radial_velocity_sys", "radial_velocity_sys_error")
 
 
 def horn_centres(version: str = C.PRIMARY_LOCALISATION) -> dict[str, SkyCoord]:

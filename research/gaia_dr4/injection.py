@@ -80,7 +80,7 @@ def threshold_checks(vals: dict, scores: dict, rng: np.random.Generator, n_boot:
 
 
 def _templates(stars: Table) -> Table:
-    rv = np.asarray(stars["radial_velocity"], float)
+    rv, _ = J.effective_rv(stars)  # systemic velocity where DR4 publishes one
     keep = (np.isfinite(rv) & np.isfinite(np.asarray(stars["radial_velocity_error"], float))
             & np.isfinite(np.asarray(stars["parallax_error"], float))
             & (np.asarray(stars["m_beam"], float) > 0) & np.isfinite(np.asarray(stars["d_med_kpc"], float)))
@@ -90,6 +90,7 @@ def _templates(stars: Table) -> Table:
 def plant(stars: Table, n_per: int, rng: np.random.Generator, pool: int = 20) -> Table:
     """Planted senders: n_per for every (event, window) pair."""
     tpl = _templates(stars)
+    tpl_rve = J.effective_rv(tpl)[1]  # planted measurement errors follow the effective RVs
     t_d = np.asarray(tpl["d_med_kpc"], float)
     t_m = np.asarray(tpl["m_beam"], float)
     t_pos = SkyCoord(np.asarray(tpl["ra"], float) * u.deg, np.asarray(tpl["dec"], float) * u.deg)
@@ -114,7 +115,7 @@ def plant(stars: Table, n_per: int, rng: np.random.Generator, pool: int = 20) ->
                 # the catalogue parallax carries the DR4 bias of a star like the template; the
                 # pipeline then removes it exactly as for real stars
                 bias = float(np.nan_to_num(tpl["tentative_parallax_bias"][je])) if "tentative_parallax_bias" in tpl.colnames else 0.0
-                s_rv = float(tpl["radial_velocity_error"][je])
+                s_rv = float(tpl_rve[je])
                 v_true = v0 + verr * rng.standard_normal()
                 rows.append({
                     "source_id": -(len(rows) + 1), "event": ev["name"], "window": w,
@@ -134,7 +135,7 @@ def completeness(stars: Table, d: np.ndarray, width: float = 0.2) -> np.ndarray:
     """Beam-weighted fraction of Gaia sources near distance d (|ln ratio| < width) that have an RV."""
     sd = np.asarray(stars["d_med_kpc"], float)
     m = np.asarray(stars["m_beam"], float)
-    has = np.isfinite(np.asarray(stars["radial_velocity"], float))
+    has = np.isfinite(J.effective_rv(stars)[0])
     ok = np.isfinite(sd) & (m > 0)
     sd, m, has = sd[ok], m[ok], has[ok]
     out = np.full(d.size, np.nan)

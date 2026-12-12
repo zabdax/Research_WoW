@@ -259,11 +259,16 @@ def ellipsoid_match_prob(star: SkyCoord, d_samples: np.ndarray, event: dict, win
 
 
 # ------------------------------------------------------------------ RV ------
-def rv_match_prob(rv, rv_err, tol: float, v_target: float | None = None) -> np.ndarray:
-    """P(|RV_true - v_target| <= tol) for Gaussian RV errors; NaN where no RV."""
+def rv_match_prob(rv, rv_err, tol: float, v_target: float | None = None,
+                  floor: float = C.RV_ERROR_FLOOR_KMS) -> np.ndarray:
+    """P(|RV_true - v_target| <= tol) for Gaussian RV errors; NaN where no RV.
+
+    Errors below `floor` (config.RV_ERROR_FLOOR_KMS, a stated analysis choice: a minimum
+    systematic level) are raised to the floor; floor=0 uses the catalogue errors as published.
+    """
     v_target = C.V_HELIO_OBS if v_target is None else v_target
     rv = np.asarray(rv, float)
-    s = np.maximum(np.asarray(rv_err, float), 0.5)
+    s = np.maximum(np.asarray(rv_err, float), floor)
     p = norm.cdf((v_target + tol - rv) / s) - norm.cdf((v_target - tol - rv) / s)
     return np.where(np.isfinite(rv), p, np.nan)
 

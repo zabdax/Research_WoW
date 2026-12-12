@@ -30,15 +30,40 @@ def _col(t: Table, name: str, default=np.nan) -> np.ndarray:
     return np.asarray(t[name], float) if name in t.colnames else np.full(len(t), default)
 
 
+def _has_systemic(t: Table) -> np.ndarray:
+    if "has_systemic_rv" not in t.colnames:
+        return np.zeros(len(t), bool)
+    return np.array([str(v).strip().lower() in ("true", "1") for v in t["has_systemic_rv"]])
+
+
+def effective_rv(t: Table) -> tuple[np.ndarray, np.ndarray]:
+    """(RV, error) actually used in every velocity test.
+
+    Where DR4 publishes a systemic velocity (has_systemic_rv and a finite
+    all_source_rvs.radial_velocity_sys), that velocity and its error are used explicitly.
+    gaia_source.radial_velocity is NOT assumed to be the systemic velocity: in the Wow! field
+    it equals radial_velocity_sys only for radial_velocity_origin='rvs_two_body_orbit' sources
+    and differs (by up to 6.7 km/s) for 'nss_two_body_orbit' origins. All other sources use
+    the catalogue radial_velocity. Missing sys columns (older query outputs, planted stars)
+    fall back to the catalogue value.
+    """
+    rv = _col(t, "radial_velocity").astype(float)
+    rve = _col(t, "radial_velocity_error").astype(float)
+    if "radial_velocity_sys" in t.colnames:
+        sysrv, syse = _col(t, "radial_velocity_sys"), _col(t, "radial_velocity_sys_error")
+        use = _has_systemic(t) & np.isfinite(sysrv) & np.isfinite(syse)
+        rv = np.where(use, sysrv, rv)
+        rve = np.where(use, syse, rve)
+    return rv, rve
+
+
 def rv_classes(t: Table) -> np.ndarray:
     """0 = no RV; 1 = single-star RV; 2 = systemic RV from a binary orbit (DR4 has_systemic_rv);
     3 = RV-variable without a systemic solution (Katz et al. 2023 criterion): probable unresolved
     binary whose catalogue RV need not be the centre-of-mass velocity."""
-    rv = _col(t, "radial_velocity")
+    rv = effective_rv(t)[0]
     cls = np.where(np.isfinite(rv), 1, 0)
-    if "has_systemic_rv" in t.colnames:
-        sysrv = np.array([str(v).strip().lower() in ("true", "1") for v in t["has_systemic_rv"]])
-        cls[(cls == 1) & sysrv] = 2
+    cls[(cls == 1) & _has_systemic(t)] = 2
     pv, gof, ntr = _col(t, "rv_chisq_pvalue"), _col(t, "rv_renormalised_gof"), _col(t, "rv_nb_transits")
     var = ((pv <= C.RV_VARIABLE["chisq_pvalue_max"]) & (gof > C.RV_VARIABLE["gof_min"])
            & (ntr >= C.RV_VARIABLE["min_transits"]))
@@ -60,20 +85,32 @@ def corrected_parallax(t: Table, treatment: str = C.PRIMARY_PARALLAX) -> tuple[n
     raise ValueError(treatment)
 
 
+def _cm_tag(shift_mas: float) -> str:
+    return f"plx_cm_{'p' if shift_mas > 0 else 'm'}{abs(shift_mas) * 1000:.0f}"
+
+
 def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk: int = 1000,
                        method: str = "exact", parallax: str = C.PRIMARY_PARALLAX,
-                       variants: bool = False) -> dict:
+                       variants: bool = False, variant_rv_only: bool = False) -> dict:
     """Per-star match probabilities. Returns dict of arrays aligned with t.
 
-    variants=True (Wow! field) also gives the event union under the other parallax treatments and
-    the earlier independent-events approximation, for the sensitivity comparison."""
+    variants=True also gives the event union under the other parallax treatments, the earlier
+    independent-events approximation, common-mode parallax shifts (config) and the alternative
+    supernova constants, for the sensitivity comparison. With variant_rv_only=True (control
+    fields) the variant unions are computed only for stars with a finite effective RV -- the
+    joint statistic is unchanged (non-RV stars contribute exactly zero to it), while the
+    timing-only variant expectations are not emitted for those fields. Velocity probabilities
+    always use the effective (systemic where applicable) RV; 'p_rv_nofloor_*' repeats them
+    with the catalogue errors unfloored."""
     n = len(t)
     rng = np.random.default_rng(seed)
     res = {}
+    eff_rv, eff_rve = effective_rv(t)
     for k, tol in C.RV_TOLERANCES.items():  # primary velocity keeps the plain key names
         for vs, vt in C.VELOCITY_SCENARIOS.items():
-            res["p_rv_" + k + _vsuffix(vs)] = P.rv_match_prob(t["radial_velocity"], t["radial_velocity_error"],
-                                                              tol, v_target=vt)
+            res["p_rv_" + k + _vsuffix(vs)] = P.rv_match_prob(eff_rv, eff_rve, tol, v_target=vt)
+            res["p_rv_nofloor_" + k + _vsuffix(vs)] = P.rv_match_prob(eff_rv, eff_rve, tol, v_target=vt, floor=0.0)
+    res["_variants_full"] = not variant_rv_only
     res["rv_class"] = rv_classes(t)
     plx, eplx = corrected_parallax(t, parallax)
     ok = np.isfinite(plx) & np.isfinite(eplx)
@@ -84,6 +121,9 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
             for tr in C.PARALLAX_TREATMENTS:
                 if tr != parallax:
                     res[f"p_ell_any_w{w:g}__plx_{tr}"] = np.full(n, np.nan)
+            for s_ in (C.PARALLAX_COMMON_SHIFT_MAS, -C.PARALLAX_COMMON_SHIFT_MAS):
+                res[f"p_ell_any_w{w:g}__{_cm_tag(s_)}"] = np.full(n, np.nan)
+            res[f"p_ell_any_w{w:g}__altev"] = np.full(n, np.nan)
     d_med = np.full(n, np.nan)
     for ev in C.EVENTS:
         for w in C.REACTION_WINDOWS_YR:
@@ -107,14 +147,31 @@ def star_probabilities(t: Table, n_mc: int = 512, seed: int = C.RNG_SEED, chunk:
                 res[f"p_ell_any_w{w:g}"][ii] = P.ellipsoid_union_prob(sc, post, C.EVENTS, w, n_ev=n_mc,
                                                                      seed=seed + 7)
             if variants:
+                # variant unions: full set, or RV-finite subset only (joint statistic identical)
+                jj = ii[np.isfinite(eff_rv[ii])] if variant_rv_only else ii
+                scj = SkyCoord(np.asarray(t["ra"])[jj] * u.deg, np.asarray(t["dec"])[jj] * u.deg) \
+                    if variant_rv_only else sc
+
+                def _union(post_j, events, w):
+                    return P.ellipsoid_union_prob(scj, post_j, events, w, n_ev=n_mc, seed=seed + 7)
+
                 for tr in C.PARALLAX_TREATMENTS:
                     if tr == parallax:
                         continue
-                    p2, e2 = corrected_parallax(t[ii], tr)
-                    post2 = P.DistancePosterior(p2, e2, zp=0.0)
+                    pj, ej = corrected_parallax(t[jj] if variant_rv_only else t[ii], tr)
+                    post2 = P.DistancePosterior(pj, ej, zp=0.0)
                     for w in C.REACTION_WINDOWS_YR:
-                        res[f"p_ell_any_w{w:g}__plx_{tr}"][ii] = P.ellipsoid_union_prob(
-                            sc, post2, C.EVENTS, w, n_ev=n_mc, seed=seed + 7)
+                        res[f"p_ell_any_w{w:g}__plx_{tr}"][jj] = _union(post2, C.EVENTS, w)
+                # common-mode (field-coherent) parallax shifts on the primary treatment
+                pj, ej = corrected_parallax(t[jj] if variant_rv_only else t[ii], parallax)
+                for s_ in (C.PARALLAX_COMMON_SHIFT_MAS, -C.PARALLAX_COMMON_SHIFT_MAS):
+                    post2 = P.DistancePosterior(pj + s_, ej, zp=0.0)
+                    for w in C.REACTION_WINDOWS_YR:
+                        res[f"p_ell_any_w{w:g}__{_cm_tag(s_)}"][jj] = _union(post2, C.EVENTS, w)
+                # alternative supernova constants, same posterior and seeds as the primary union
+                post2 = P.DistancePosterior(pj, ej, zp=0.0)
+                for w in C.REACTION_WINDOWS_YR:
+                    res[f"p_ell_any_w{w:g}__altev"][jj] = _union(post2, C.events_variant("alt"), w)
         else:  # brute-force Monte Carlo, kept as an independent cross-check
             d = P.sample_distances(plx[ii], eplx[ii], n=n_mc, rng=rng)
             d_med[ii] = np.median(d, axis=1)
@@ -156,6 +213,13 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
             for vs in C.VELOCITY_SCENARIOS:
                 sx = _vsuffix(vs)
                 s[f"E_rv_{k}{sx}"] = float((m * np.nan_to_num(probs["p_rv_" + k + sx])).sum())
+        # no-floor sensitivity (primary velocity): catalogue RV errors without the 0.5 km/s floor
+        pr_nf = np.nan_to_num(probs["p_rv_nofloor_barycentre_corrected"])
+        s["E_rv_barycentre_corrected__nofloor"] = float((m * pr_nf).sum())
+        for w in C.REACTION_WINDOWS_YR:
+            pe = np.nan_to_num(probs[f"p_ell_any_w{w:g}"])
+            s[f"E_joint_barycentre_corrected_w{w:g}__nofloor"] = float((m * pr_nf * pe).sum())
+            s[f"max_joint_barycentre_corrected_w{w:g}__nofloor"] = float((m * pr_nf * pe).max()) if len(m) else 0.0
         # radial-velocity classes, and the joint test without probable unresolved binaries
         cls = np.asarray(probs["rv_class"])
         for c_, nm in ((1, "single"), (2, "systemic"), (3, "rv_variable")):
@@ -167,13 +231,18 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
             pe = np.nan_to_num(probs[f"p_ell_any_w{w:g}"])
             s[f"E_joint_barycentre_corrected_w{w:g}__rvclean"] = float((m * pr * pe).sum())
             s[f"max_joint_barycentre_corrected_w{w:g}__rvclean"] = float((m * pr * pe).max()) if len(m) else 0.0
-            # sensitivity variants (Wow! field only): parallax treatments, independent-events union
+            # sensitivity variants: parallax treatments, independent-events union, common-mode
+            # shifts, alternative supernova constants. Joint/max are exact also when the variant
+            # unions were computed on RV stars only (non-RV stars contribute zero to them);
+            # the timing-only E_ell variant is emitted only for full computations.
             pr0 = np.nan_to_num(probs["p_rv_barycentre_corrected"])
-            for key in [k_ for k_ in probs if k_.startswith(f"p_ell_any_w{w:g}__plx_")] + \
-                       ([f"p_ell_indep_w{w:g}"] if f"p_ell_indep_w{w:g}" in probs else []):
+            vkeys = [k_ for k_ in probs if k_.startswith(f"p_ell_any_w{w:g}__")] + \
+                    ([f"p_ell_indep_w{w:g}"] if f"p_ell_indep_w{w:g}" in probs else [])
+            for key in vkeys:
                 tag = key.split("__")[1] if "__" in key else "indep"
                 pv = np.nan_to_num(probs[key])
-                s[f"E_ell_w{w:g}__{tag}"] = float((m * pv).sum())
+                if probs.get("_variants_full", True):
+                    s[f"E_ell_w{w:g}__{tag}"] = float((m * pv).sum())
                 s[f"E_joint_barycentre_corrected_w{w:g}__{tag}"] = float((m * pr0 * pv).sum())
                 s[f"max_joint_barycentre_corrected_w{w:g}__{tag}"] = float((m * pr0 * pv).max()) if len(m) else 0.0
         s["primary_window"] = w_primary
@@ -182,7 +251,8 @@ def field_summary(t: Table, probs: dict, weights: dict[str, np.ndarray]) -> dict
 
 
 def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str, tuple[SkyCoord, str, float]]],
-            n_mc: int = 512, method: str = "exact", variants: bool = False) -> tuple[Table, dict]:
+            n_mc: int = 512, method: str = "exact", variants: bool = False,
+            variant_rv_only: bool = False) -> tuple[Table, dict]:
     """horn_tables: {'pos': Table, 'neg': Table}.
     centres_by_scheme: {scheme: {horn: (centre, kind, ra_err_s)}}.
     Returns merged star table (with probabilities and weights) and summary."""
@@ -194,9 +264,11 @@ def analyse(horn_tables: dict[str, Table], centres_by_scheme: dict[str, dict[str
     from astropy.table import vstack
     t = vstack(merged, metadata_conflicts="silent")
     # a star can fall in both query boxes only if boxes overlap (they do not); keep unique ids anyway
-    probs = star_probabilities(t, n_mc=n_mc, method=method, variants=variants)
+    probs = star_probabilities(t, n_mc=n_mc, method=method, variants=variants,
+                               variant_rv_only=variant_rv_only)
     for k, v in probs.items():
-        t[k] = v
+        if not k.startswith("_"):  # bookkeeping flags are not star columns
+            t[k] = v
     weights = {}
     for scheme, horns in centres_by_scheme.items():
         m = np.zeros(len(t))

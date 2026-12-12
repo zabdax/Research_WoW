@@ -54,6 +54,27 @@ BIG_EAR = {"lat_deg": 40.2567, "lon_deg": -83.0336, "height_m": 0.0}
 # rv_nb_transits >= 10) is a probable unresolved binary; its mean RV need not be the systemic one.
 RV_VARIABLE = {"chisq_pvalue_max": 0.01, "gof_min": 4.0, "min_transits": 10}
 
+# Systemic velocities: for sources with has_systemic_rv, the velocity used in the test is
+# all_source_rvs.radial_velocity_sys (and its error), NOT gaia_source.radial_velocity.
+# Verified source-by-source in the Wow! field (2026-12-12): gaia_source.radial_velocity is
+# copied from the systemic solution only when radial_velocity_origin is rvs_two_body_orbit;
+# for nss_two_body_orbit origins (and one all_source_rvs origin) it differs from
+# radial_velocity_sys by up to 6.7 km/s. See joint.effective_rv.
+#
+# Radial-velocity error floor (ANALYSIS CHOICE, stated in the paper): catalogue formal errors
+# below RV_ERROR_FLOOR_KMS are treated as that floor, i.e. a minimum systematic uncertainty
+# level below which the formal error is not trusted. The no-floor statistic
+# (E_joint...__nofloor) is computed alongside and calibrated on the same controls.
+RV_ERROR_FLOOR_KMS = 0.5
+
+# Common-mode parallax systematics (ANALYSIS CHOICE): the DR4 bias model addresses the main
+# large-angular-scale dependencies; residual small-scale (down to ~0.1 deg) variation remains
+# (Lindegren et al. 2026). Horn fields are far smaller than that scale, so a residual could be
+# coherent across a field. We therefore also compute the joint statistic with every parallax
+# in a field shifted by +/- PARALLAX_COMMON_SHIFT_MAS (0.02 mas = 20 uas, above the ~10 uas
+# scale of the documented small-scale residuals), same shift over both horns.
+PARALLAX_COMMON_SHIFT_MAS = 0.02
+
 # ANALYSIS PARAMETERS (choices, not measurements). Each is reported as a stated scenario:
 # reaction windows, query box sizes, control-field ranges and EDSD length scale below.
 

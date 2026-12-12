@@ -285,6 +285,92 @@ def test_rv_classes():
     assert list(J.rv_classes(t)) == [0, 1, 2, 3, 1]
 
 
+def test_effective_rv_uses_systemic_velocity_where_published():
+    """has_systemic_rv sources must use radial_velocity_sys, not gaia_source.radial_velocity
+    (the two differ for nss_two_body_orbit origins; verified against the archive)."""
+    t = Table({"radial_velocity": [0.0, 0.0, -84.0],
+               "radial_velocity_error": [1.0, 1.0, 1.0],
+               "has_systemic_rv": ["true", "false", "true"],
+               "radial_velocity_sys": [-84.0, 10.0, np.nan],
+               "radial_velocity_sys_error": [0.4, 1.0, np.nan],
+               "radial_velocity_origin": ["nss_two_body_orbit", "all_source_rvs", "rvs_two_body_orbit"],
+               "parallax": [2.0, 2.0, 2.0], "parallax_error": [0.05, 0.05, 0.05],
+               "ra": [291.26] * 3, "dec": [-26.95] * 3})
+    rv, rve = J.effective_rv(t)
+    assert rv[0] == -84.0 and rve[0] == 0.4          # explicit systemic replaces catalogue value
+    assert rv[1] == 0.0                              # no systemic solution: catalogue value
+    assert rv[2] == -84.0                            # sys missing: catalogue fallback
+    p = J.star_probabilities(t, n_mc=8)
+    assert p["p_rv_barycentre_corrected"][0] > 0.99  # test sees the systemic velocity
+    assert list(J.rv_classes(t)) == [2, 1, 2]
+
+
+def test_rv_error_floor_is_explicit_and_removable():
+    # a star just outside the tolerance with a very precise catalogue RV: flooring the
+    # error at 0.5 km/s widens the match probability by orders of magnitude
+    p_floor = P.rv_match_prob([2.0], [0.1], tol=1.45, v_target=0.0)
+    p_raw = P.rv_match_prob([2.0], [0.1], tol=1.45, v_target=0.0, floor=0.0)
+    assert p_floor[0] == pytest.approx(0.136, abs=0.01)      # sigma floored to 0.5 km/s
+    assert p_raw[0] < p_floor[0] / 100                       # sigma=0.1 km/s as published
+    assert C.RV_ERROR_FLOOR_KMS == 0.5
+
+
+def _variant_schemes():
+    c = F.horn_centres("mendez2025")
+    return {"x": {"pos": (c["pos"], "beam", 0.0), "neg": (c["neg"], "beam", 0.0)}}
+
+
+def _variant_rows():
+    c = F.horn_centres("mendez2025")
+    n = 24
+    return {"source_id": list(range(1, n + 1)), "ra": [c["pos"].ra.deg] * n, "dec": [c["pos"].dec.deg] * n,
+            "parallax": np.geomspace(0.5, 12.0, n), "parallax_error": np.full(n, 0.02),
+            "tentative_parallax_bias": np.full(n, -0.04),
+            "radial_velocity": np.linspace(-90, -70, n), "radial_velocity_error": np.full(n, 0.8)}
+
+
+def test_variant_joints_identical_when_computed_on_rv_subset_only():
+    """Control-field mode (variant_rv_only) must give the same joint variant statistics as the
+    full computation, because stars without an RV contribute zero to every joint statistic."""
+    rows = _variant_rows()
+    rows["radial_velocity"][0] = np.nan          # one non-RV star: subset path skips it
+    tpos = Table(rows)
+    tneg = Table({k: v[:0] for k, v in rows.items()})
+    _, full = J.analyse({"pos": tpos, "neg": tneg}, _variant_schemes(), n_mc=64, variants=True)
+    _, sub = J.analyse({"pos": tpos, "neg": tneg}, _variant_schemes(), n_mc=64, variants=True,
+                       variant_rv_only=True)
+    for key in full["x"]:
+        if "__" in key and ("joint" in key or "max_joint" in key):
+            assert sub["x"][key] == pytest.approx(full["x"][key], rel=1e-12, abs=1e-15), key
+    # timing-only variant expectations are emitted only for the full computation
+    assert "E_ell_w1__plx_none" in full["x"] and "E_ell_w1__plx_none" not in sub["x"]
+    # every alternative treatment is present as a joint variant
+    for tag in ("plx_none", "plx_dr4_bias_syst", "indep", "plx_cm_p20", "plx_cm_m20", "altev", "nofloor"):
+        assert any(k.endswith("__" + tag) for k in sub["x"]), tag
+
+
+def test_geometry_checks_report_full_propagation(tmp_path):
+    """The geometry validation must separate radial/tangential shifts and recompute the union
+    with the star propagated (distance and direction) to its emission epoch."""
+    from research.gaia_dr4 import geometry_checks as G
+    c = F.horn_centres("mendez2025")["pos"]
+    n = 6
+    rows = {"source_id": list(range(1, n + 1)), "ra": [c.ra.deg] * n, "dec": [c.dec.deg] * n,
+            "parallax": [10.0, 5.0, 2.0, 1.0, 0.8, 0.5], "parallax_error": [0.01] * n,
+            "tentative_parallax_bias": [0.0] * n,
+            "radial_velocity": [-20.0] * n, "radial_velocity_error": [1.0] * n,
+            "pmra": [5.0] * n, "pmdec": [-3.0] * n, "m_beam": [1.0] * n,
+            "p_ell_any_w10": [0.9] * n, "p_rv_barycentre_corrected": [0.5] * n}
+    p = tmp_path / "stars.csv"
+    Table(rows).write(str(p), format="ascii.csv", overwrite=True)
+    out = G.run(str(p), str(tmp_path))
+    assert out["n_stars"] >= 1
+    assert out["max_dtau_radial_yr"] >= 0 and out["max_dtau_tangential_yr"] >= 0
+    eff = out["effect_on_statistics"]["w1"]
+    assert "E_joint_contrib_after_full" in eff and "max_abs_dp_ell_full" in eff
+    assert "E_joint_contrib_after" in eff  # radial-only remains available for comparison
+
+
 def test_gaussian_dec_beam_variant():
     c = F.horn_centres("mendez2025")["pos"]
     w0 = F.membership_weight([c.ra.deg], [c.dec.deg], c, "beam_gdec", 0.0)[0]
