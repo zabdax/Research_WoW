@@ -36,12 +36,12 @@ Every number in `manuscript.tex` is a macro defined in `numbers.tex`, or a row o
 - Authors: Shaad and Khan, from the paper-rev2 author block (ORCIDs, affiliations, e-mails). Both authors have confirmed (2026-12-11).
 - AI-use disclosure: drafted in the acknowledgements; the authors should confirm the wording.
 - Gaia DR4 is cited as Gaia Collaboration, Brown, Vallenari et al. 2026, arXiv:2612.06191 (accepted in A&A); add the journal reference once published.
-- Zenodo: the public archive is Research_WoW-open, concept DOI 10.5281/zenodo.23301789; release v2.0.0 of that repository is archived as 10.5281/zenodo.25120683, the version DOI cited in the paper.
+- Zenodo: the public archive is Research_WoW-open, concept DOI 10.5281/zenodo.23301789; release v2.1.0 of that repository is archived as 10.5281/zenodo.25125050, the version DOI cited in the paper.
 - Every reference in `references.bib` was checked against its arXiv or Crossref record on 2026-12-11.
 
 ## Referee revision (branch `referee-revision`)
 
-Numbers in the revised manuscript come from GitHub Actions run 48934591141 (commit a24c273):
+Numbers in the revised manuscript come from GitHub Actions run 48966157694 (commit c8d7d35):
 
 ```
 python -m research.gaia_dr4.run summarize --wow <wow-field>/wow --controls <controls-* dirs> --out <summary_v2>
@@ -66,14 +66,14 @@ summary. Audit records: `audit/REVIEW_RESPONSE.md`, `audit/METHODOLOGICAL_CHANGE
 ## Reproducing the numbers without rerunning the analysis
 
 The public repository [Research_WoW-open](https://github.com/zabdax/Research_WoW-open) holds the derived
-outputs of the analysis run used in the paper (GitHub Actions run 48934591141, commit a24c273) in
-`data/gaia_dr4/run_48934591141/` (frame test, Wow! field summaries, star table, all 1000 control-field
+outputs of the analysis run used in the paper (GitHub Actions run 48966157694, commit c8d7d35) in
+`data/gaia_dr4/run_48966157694/` (frame test, Wow! field summaries, star table, all 1000 control-field
 records, injection results). From the repository root:
 
 ```
 python papers/gaia-schelling/unpack_run.py
-python papers/gaia-schelling/make_numbers.py --wow-field results/gaia_dr4/run_48934591141/wow-field --summary results/gaia_dr4/run_48934591141/summary
-python papers/gaia-schelling/make_figures.py --wow-field results/gaia_dr4/run_48934591141/wow-field --summary results/gaia_dr4/run_48934591141/summary --controls results/gaia_dr4/run_48934591141/controls
+python papers/gaia-schelling/make_numbers.py --wow-field results/gaia_dr4/run_48966157694/wow-field --summary results/gaia_dr4/run_48966157694/summary
+python papers/gaia-schelling/make_figures.py --wow-field results/gaia_dr4/run_48966157694/wow-field --summary results/gaia_dr4/run_48966157694/summary --controls results/gaia_dr4/run_48966157694/controls
 cd papers/gaia-schelling && tectonic -X compile manuscript.tex
 ```
 
